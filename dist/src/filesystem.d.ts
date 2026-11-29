@@ -1,6 +1,17 @@
+import { relative, isAbsolute } from 'path';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
+/**
+ * True when `target` is `vault` or sits inside it. A cross-drive target on
+ * Windows makes `relative()` return an absolute path ("D:\\x"), which a plain
+ * `startsWith('..')` check misses. `pathImpl` lets tests pass `path.win32`.
+ */
+export declare function isInsideVault(vault: string, target: string, pathImpl?: {
+    relative: typeof relative;
+    isAbsolute: typeof isAbsolute;
+    sep: string;
+}): boolean;
 /**
  * Map a filesystem write failure to a clear, accurate Error.
  *

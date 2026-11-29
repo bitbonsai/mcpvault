@@ -1,4 +1,4 @@
-import { join, resolve, relative, dirname } from 'path';
+import { join, resolve, relative, dirname, isAbsolute, sep } from 'path';
 import { homedir } from 'os';
 import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -8,6 +8,20 @@ import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
 import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
+
+/**
+ * True when `target` is `vault` or sits inside it. A cross-drive target on
+ * Windows makes `relative()` return an absolute path ("D:\\x"), which a plain
+ * `startsWith('..')` check misses. `pathImpl` lets tests pass `path.win32`.
+ */
+export function isInsideVault(
+  vault: string,
+  target: string,
+  pathImpl: { relative: typeof relative; isAbsolute: typeof isAbsolute; sep: string } = { relative, isAbsolute, sep },
+): boolean {
+  const rel = pathImpl.relative(vault, target);
+  return rel !== '..' && !rel.startsWith('..' + pathImpl.sep) && !pathImpl.isAbsolute(rel);
+}
 
 /**
  * Map a filesystem write failure to a clear, accurate Error.
@@ -114,11 +128,16 @@ export class FileSystemService {
   private resolvePath(relativePath: string, followSymlinks = false): string {
     const normalizedPath = this.normalizePath(relativePath);
 
+    // A drive-qualified or still-absolute path ("C:/outside/x.md") is not
+    // vault-relative; joining it would nest the drive inside the vault path.
+    if (/^[a-zA-Z]:/.test(normalizedPath) || isAbsolute(normalizedPath)) {
+      throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
+    }
+
     const fullPath = resolve(join(this.vaultPath, normalizedPath));
 
     // Security check: ensure path is within vault (lexical)
-    const relativeToVault = relative(this.vaultPath, fullPath);
-    if (relativeToVault.startsWith('..')) {
+    if (!isInsideVault(this.vaultPath, fullPath)) {
       throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
     }
 
@@ -127,11 +146,14 @@ export class FileSystemService {
     while (true) {
       try {
         const realPath = realpathSync(candidate);
-        if (relative(this.vaultPath, realPath).startsWith('..')) {
+        if (!isInsideVault(this.vaultPath, realPath)) {
           throw new Error(`Symlink target is outside vault: ${relativePath}. Symbolic links must resolve to a path within the vault directory.`);
         }
         if (followSymlinks) {
           const target = resolve(realPath, relative(candidate, fullPath));
+          if (!isInsideVault(this.vaultPath, target)) {
+            throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
+          }
           if (!this.pathFilter.isAllowed(relative(this.vaultPath, target))) {
             throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
           }
@@ -441,8 +463,7 @@ export class FileSystemService {
           try {
             const entryFullPath = join(fullPath, entry.name);
             const realPath = realpathSync(entryFullPath);
-            const realRelative = relative(this.vaultPath, realPath);
-            if (realRelative.startsWith('..')) {
+            if (!isInsideVault(this.vaultPath, realPath)) {
               continue; // Symlink target outside vault, skip silently
             }
             const targetStat = await stat(entryFullPath);

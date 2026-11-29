@@ -76,6 +76,8 @@ describe("GET / (HTML)", () => {
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
       expect(content).toContain(`v${packageVersion} (November 2026)`);
+      expect(content).toContain("note writes can no longer escape the vault through drive-qualified paths");
+      expect(content).toContain("v0.18.4 (November 2026)");
       expect(content).toContain("Absolute note paths now work when the vault is opened through a symlink.");
       expect(content).toContain("https://github.com/bitbonsai/mcpvault/pull/284");
       expect(content).toContain("v0.18.3 (November 2026)");

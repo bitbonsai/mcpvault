@@ -16,6 +16,7 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Recent Updates
 
+- **v0.18.5 (November 2026):** On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`.
 - **v0.18.4 (November 2026):** Absolute note paths now work when the vault is opened through a symlink. Reads no longer fail, and writes land in the right folder. ([#284](https://github.com/bitbonsai/mcpvault/pull/284))
 - **v0.18.3 (November 2026):** Note metadata now recognizes frontmatter in CRLF notes. LF behavior and note contents stay unchanged.
 - **v0.18.2 (October 2026):** CRLF notes keep their tags and line endings. JavaScript frontmatter is treated as note content and never executed. ([#163](https://github.com/bitbonsai/mcpvault/pull/163), thanks [@badigit](https://github.com/badigit))

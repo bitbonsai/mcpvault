@@ -1,8 +1,8 @@
 import { test, expect, beforeEach, afterEach, describe, vi } from "vitest";
-import { FileSystemService, classifyWriteError } from "./filesystem.js";
+import { FileSystemService, classifyWriteError, isInsideVault } from "./filesystem.js";
 import { PathFilter } from "./pathfilter.js";
 import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink } from "fs/promises";
-import { join, relative } from "path";
+import { join, relative, win32, posix } from "path";
 import { tmpdir, homedir } from "os";
 
 // ESM namespace exports are not configurable, so spyOn cannot reach the
@@ -1392,9 +1392,10 @@ test("list directory in non-existent vault", async () => {
 // ============================================================================
 
 test("path traversal attempt with encoded dots blocked", async () => {
-  // Path traversal should be blocked even with URL encoding
+  // "%2F" is not a separator, so this is one dot-prefixed name inside the
+  // vault. The hidden-path rule blocks it.
   await expect(fileSystem.readNote("..%2F..%2Fetc%2Fpasswd"))
-    .rejects.toThrow(/Path traversal not allowed/);
+    .rejects.toThrow(/Access denied/);
 });
 
 test("path traversal with .. is blocked", async () => {
@@ -2427,4 +2428,38 @@ describe("findPathForWikiLink (#101)", () => {
     const matches = await fileSystem.findPathForWikiLink("a/b/Note");
     expect(matches).toEqual(["a/b/Note.md"]);
   });
+});
+
+describe("drive-qualified and cross-drive paths stay inside the vault", () => {
+  test("isInsideVault rejects Windows drive escapes", () => {
+    const v = "C:\\vault";
+    // join() nests the drive under the vault; relative() then returns an absolute path.
+    expect(isInsideVault(v, win32.resolve(win32.join(v, "C:/outside/escape.md")), win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\outside\\escape.md", win32)).toBe(false);
+    expect(isInsideVault(v, "D:\\outside\\escape.md", win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\", win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\vault", win32)).toBe(true);
+    expect(isInsideVault(v, "C:\\vault\\notes\\a.md", win32)).toBe(true);
+    expect(isInsideVault(v, "C:\\vault\\..notes\\a.md", win32)).toBe(true);
+  });
+
+  test("isInsideVault on POSIX", () => {
+    expect(isInsideVault("/vault", "/outside/a.md", posix)).toBe(false);
+    expect(isInsideVault("/vault", "/vault/../x.md", posix)).toBe(false);
+    expect(isInsideVault("/vault", "/vault/a.md", posix)).toBe(true);
+  });
+
+  test.each(["C:/outside/escape.md", "D:/outside/escape.md", "c:\\outside\\escape.md"])(
+    "every note tool rejects %s",
+    async (p) => {
+      const msg = /Path traversal not allowed/;
+      await expect(fileSystem.writeNote({ path: p, content: "x", mode: "overwrite" })).rejects.toThrow(msg);
+      await expect(fileSystem.writeNote({ path: p, content: "x", mode: "append" })).rejects.toThrow(msg);
+      await expect(fileSystem.readNote(p)).rejects.toThrow(msg);
+      const patch = await fileSystem.patchNote({ path: p, oldString: "a", newString: "b" });
+      expect(patch.success).toBe(false);
+      expect(patch.message).toMatch(msg);
+      expect(await readdir(testVaultPath)).toEqual([]);
+    },
+  );
 });
