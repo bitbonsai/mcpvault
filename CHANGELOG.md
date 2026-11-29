@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-11-29
+
+### Security
+- On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`. These paths, and any path that resolves to another drive, are now rejected.
+
 ## [0.18.4] - 2026-11-14
 
 ### Fixed
