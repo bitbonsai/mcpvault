@@ -64,7 +64,13 @@ export class PathFilter {
         return normalizedPath
             .split('/')
             .filter(seg => seg !== '' && seg !== '.')
-            .map(seg => seg.replace(/[. ]+$/, ''))
+            .map(seg => {
+            // Linear trim of trailing dots and spaces (a /[. ]+$/ regex is quadratic).
+            let end = seg.length;
+            while (end > 0 && (seg[end - 1] === '.' || seg[end - 1] === ' '))
+                end--;
+            return seg.slice(0, end);
+        })
             .join('/');
     }
     isAllowed(path) {
