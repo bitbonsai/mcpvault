@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.8] - 2026-12-01
+
 ### Fixed
 
 - Untouched flow-style lists in frontmatter, such as `tags: [a, b]`, are no longer rewritten as `tags: [ a, b ]` by `write_note` append or prepend or by `update_frontmatter`. Appending or prepending without frontmatter changes leaves the frontmatter as it was ([#288](https://github.com/bitbonsai/mcpvault/issues/288), thanks [@bayamo](https://github.com/bayamo))

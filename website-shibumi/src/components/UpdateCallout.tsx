@@ -38,6 +38,16 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.18.7",
+    date: "December 2026",
+    body: (
+      <>
+        <code>move_file</code> can no longer turn a non-note file into a note or a note into another file type.
+        On Windows, short names like <code>GIT~1</code> and stream names can no longer reach restricted folders.
+      </>
+    ),
+  },
+  {
     version: "v0.18.6",
     date: "December 2026",
     body: (
@@ -541,7 +551,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.18.7</span>
+              Recent updates <span class="version-pill">v0.18.8</span>
             </h3>
             <button
               type="button"
@@ -567,8 +577,13 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.18.7 (December 2026):</span> <code>move_file</code> can no longer turn a non-note file into a note or a note into another file type.
-            On Windows, short names like <code>GIT~1</code> and stream names can no longer reach restricted folders.
+            <span class="entry-version">v0.18.8 (December 2026):</span> Appends and frontmatter updates no longer pad untouched lists like <code>tags: [a, b]</code>.
+            <code>get_notes_info</code> reports missing and denied paths instead of dropping them (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/288" target="_blank" rel="noopener noreferrer">#288</a>,{" "}
+            <a href="https://github.com/bitbonsai/mcpvault/issues/290" target="_blank" rel="noopener noreferrer">#290</a>
+            , thanks{" "}
+            <a href="https://github.com/bayamo" target="_blank" rel="noopener noreferrer">@bayamo</a>
+            ).
           </p>
 
           <div id="older-updates" class="older-updates is-collapsed" data-updates-panel x-bind:class="{ 'is-expanded': expanded, 'is-collapsed': !expanded }">
