@@ -7,7 +7,7 @@ import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
-import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
+import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, NoteInfoError, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
 
 /**
  * True when `target` is `vault` or sits inside it. A cross-drive target on
@@ -1035,7 +1035,7 @@ export class FileSystemService {
     });
   }
 
-  async getNotesInfo(paths: string[]): Promise<NoteInfo[]> {
+  async getNotesInfo(paths: string[]): Promise<Array<NoteInfo | NoteInfoError>> {
     const results = await Promise.allSettled(
       paths.map(async (rawPath): Promise<NoteInfo> => {
         const path = this.normalizePath(rawPath);
@@ -1073,10 +1073,15 @@ export class FileSystemService {
       })
     );
 
-    // Return only successful results, filter out failed ones
-    return results
-      .filter((result): result is PromiseFulfilledResult<NoteInfo> => result.status === 'fulfilled')
-      .map(result => result.value);
+    // Keep request order; failed paths become { path, error } entries
+    return results.map((result, index) =>
+      result.status === 'fulfilled'
+        ? result.value
+        : {
+            path: paths[index] || '',
+            error: result.reason instanceof Error ? result.reason.message : 'Unknown error'
+          }
+    );
   }
 
   async manageTags(params: TagManagementParams): Promise<TagManagementResult> {

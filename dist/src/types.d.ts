@@ -116,6 +116,10 @@ export interface NoteInfo {
     hasFrontmatter: boolean;
     obsidianUri?: string;
 }
+export interface NoteInfoError {
+    path: string;
+    error: string;
+}
 export interface TagManagementParams {
     path: string;
     operation: 'add' | 'remove' | 'list';

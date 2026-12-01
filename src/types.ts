@@ -140,6 +140,11 @@ export interface NoteInfo {
   obsidianUri?: string;
 }
 
+export interface NoteInfoError {
+  path: string;
+  error: string;
+}
+
 // Tag management types
 export interface TagManagementParams {
   path: string;
