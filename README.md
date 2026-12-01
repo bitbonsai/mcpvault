@@ -754,7 +754,7 @@ Search for notes in the vault by content or frontmatter with multi-word matching
     "ex": "...machine learning...",
     "mc": 2,
     "ln": 15,
-    "uri": "obsidian://open?vault=MyVault&file=ai-research.md"
+    "uri": "obsidian://open?path=%2FUsers%2Fme%2FMyVault%2Fai-research"
   }
 ]
 ```

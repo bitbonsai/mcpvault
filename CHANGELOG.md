@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `obsidianUri` links now use `obsidian://open?path=` with the encoded absolute path. The old `obsidian:///` form produced four slashes for normal macOS and Linux vaults and broke for vaults at a drive or filesystem root ([#283](https://github.com/bitbonsai/mcpvault/issues/283), thanks [@bayamo](https://github.com/bayamo))
+
 ## [0.18.8] - 2026-12-01
 
 ### Fixed
