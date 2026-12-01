@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.7] - 2026-12-01
+
+### Security
+- `move_file` rejects moves between a note and a non-note path, so a file such as `LICENSE` can no longer be renamed to `.md` and read, and a note can no longer become `run.sh`. Moves within one class still work.
+- Paths resolve to their on-disk names before the deny-list runs. On Windows, 8.3 short names such as `GIT~1` no longer reach `.git`, and on macOS, case-folding variants such as `node_moduleſ` no longer reach `node_modules`. Path segments containing a colon, including NTFS stream names, are rejected.
+
+## [0.18.6] - 2026-12-01
+
+### Security
+- Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Reads, listings, deletes and moves now check where a link points, and `list_directory` hides links into restricted folders.
+- Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`, and a note symlink must point to a note. Folders and `move_file` work as before.
+
+### Dependencies
+- Updated `cross-spawn` to 7.1.2 for GHSA-ghv9-86vm-4v8m. It is reached only through system-trash support on Linux, which does not spawn batch files.
+
+## [0.18.5] - 2026-11-29
+
+### Security
+- On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`. These paths, and any path that resolves to another drive, are now rejected.
+
 ## [0.18.4] - 2026-11-14
 
 ### Fixed

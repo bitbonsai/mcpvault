@@ -1,9 +1,10 @@
 import { test, expect, beforeEach, afterEach, describe, vi } from "vitest";
-import { FileSystemService, classifyWriteError } from "./filesystem.js";
+import { FileSystemService, classifyWriteError, isInsideVault } from "./filesystem.js";
 import { PathFilter } from "./pathfilter.js";
 import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink } from "fs/promises";
-import { join, relative } from "path";
+import { join, relative, win32, posix } from "path";
 import { tmpdir, homedir } from "os";
+import { existsSync, realpathSync } from "fs";
 
 // ESM namespace exports are not configurable, so spyOn cannot reach the
 // bindings filesystem.ts already imported. Faults are injected at the
@@ -1392,9 +1393,10 @@ test("list directory in non-existent vault", async () => {
 // ============================================================================
 
 test("path traversal attempt with encoded dots blocked", async () => {
-  // Path traversal should be blocked even with URL encoding
+  // "%2F" is not a separator, so this is one dot-prefixed name inside the
+  // vault. The hidden-path rule blocks it.
   await expect(fileSystem.readNote("..%2F..%2Fetc%2Fpasswd"))
-    .rejects.toThrow(/Path traversal not allowed/);
+    .rejects.toThrow(/Access denied/);
 });
 
 test("path traversal with .. is blocked", async () => {
@@ -1624,6 +1626,120 @@ test("symlinked file outside vault is skipped in listDirectory", async () => {
   } finally {
     await rm(outsideDir, { recursive: true });
   }
+});
+
+// ============================================================================
+// SYMLINK INTO RESTRICTED PATHS / EXTENSIONLESS FILES
+// ============================================================================
+
+async function refused(op: Promise<{ success: boolean }>): Promise<void> {
+  const result = await op.catch((error: Error) => ({ success: false, error }));
+  expect(result.success).toBe(false);
+}
+
+describe("in-vault symlink into a restricted directory", () => {
+  beforeEach(async () => {
+    await mkdir(join(testVaultPath, ".git"), { recursive: true });
+    await writeFile(join(testVaultPath, ".git/config"), "SECRET");
+    await writeFile(join(testVaultPath, ".git/HEAD.md"), "head");
+    await symlink(join(testVaultPath, ".git"), join(testVaultPath, "gitlink"));
+  });
+
+  test("read_note through the alias is denied", async () => {
+    await expect(fileSystem.readNote("gitlink/config")).rejects.toThrow(/restricted/);
+    await expect(fileSystem.readNote("gitlink/HEAD.md")).rejects.toThrow(/restricted/);
+  });
+
+  test("list_directory of the alias is denied and the alias is hidden", async () => {
+    await expect(fileSystem.listDirectory("gitlink")).rejects.toThrow(/restricted/);
+    const root = await fileSystem.listDirectory("");
+    expect(root.directories).not.toContain("gitlink");
+    expect(root.files).not.toContain("gitlink");
+  });
+
+  test("delete_note through the alias is denied", async () => {
+    await refused(fileSystem.deleteNote({ path: "gitlink/HEAD.md", confirmPath: "gitlink/HEAD.md" }));
+    expect(await readFile(join(testVaultPath, ".git/HEAD.md"), "utf8")).toBe("head");
+  });
+
+  test("move_note and move_file out of or into the alias are denied", async () => {
+    await writeFile(join(testVaultPath, "note.md"), "note");
+    await refused(fileSystem.moveNote({ oldPath: "gitlink/HEAD.md", newPath: "stolen.md" }));
+    await refused(fileSystem.moveNote({ oldPath: "note.md", newPath: "gitlink/planted.md" }));
+    await refused(fileSystem.moveFile({
+      oldPath: "gitlink/config", newPath: "stolen",
+      confirmOldPath: "gitlink/config", confirmNewPath: "stolen"
+    }));
+    expect(await readFile(join(testVaultPath, ".git/HEAD.md"), "utf8")).toBe("head");
+    expect(await readFile(join(testVaultPath, ".git/config"), "utf8")).toBe("SECRET");
+    expect(await readFile(join(testVaultPath, "note.md"), "utf8")).toBe("note");
+  });
+
+  test("write_note through the alias is denied", async () => {
+    await expect(fileSystem.writeNote({ path: "gitlink/new.md", content: "x" })).rejects.toThrow(/restricted/);
+    await expect(readFile(join(testVaultPath, ".git/new.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("a symlink to a normal notes folder still works", async () => {
+    await mkdir(join(testVaultPath, "notes"));
+    await writeFile(join(testVaultPath, "notes/a.md"), "# A");
+    await symlink(join(testVaultPath, "notes"), join(testVaultPath, "notes-link"));
+    expect((await fileSystem.listDirectory("")).directories).toContain("notes-link");
+    expect((await fileSystem.listDirectory("notes-link")).files).toEqual(["a.md"]);
+    expect((await fileSystem.readNote("notes-link/a.md")).content).toContain("# A");
+  });
+});
+
+describe("extensionless files are not notes", () => {
+  beforeEach(async () => {
+    await writeFile(join(testVaultPath, "LICENSE"), "license text");
+    await writeFile(join(testVaultPath, "Makefile"), "all:");
+  });
+
+  test("read_note, read_note_lines and get_note_outline reject them", async () => {
+    await expect(fileSystem.readNote("LICENSE")).rejects.toThrow(/Access denied/);
+    await expect(fileSystem.readNoteLines({ path: "LICENSE", startLine: 1, endLine: 1 })).rejects.toThrow(/Access denied/);
+    await expect(fileSystem.getNoteOutline("Makefile")).rejects.toThrow(/Access denied/);
+    const batch = await fileSystem.readMultipleNotes({ paths: ["LICENSE"] });
+    expect(batch.successful).toEqual([]);
+    expect(await fileSystem.getNotesInfo(["LICENSE"])).toEqual([]);
+  });
+
+  test("write_note, patch_note, update_frontmatter and manage_tags reject them", async () => {
+    await expect(fileSystem.writeNote({ path: "LICENSE", content: "x" })).rejects.toThrow(/Access denied/);
+    await expect(fileSystem.writeNote({ path: "noext", content: "x" })).rejects.toThrow(/Access denied/);
+    expect((await fileSystem.patchNote({ path: "LICENSE", oldString: "license", newString: "x" })).success).toBe(false);
+    await expect(fileSystem.updateFrontmatter({ path: "LICENSE", frontmatter: { a: 1 } })).rejects.toThrow(/Access denied/);
+    expect((await fileSystem.manageTags({ path: "LICENSE", operation: "add", tags: ["x"] })).success).toBe(false);
+    expect(await readFile(join(testVaultPath, "LICENSE"), "utf8")).toBe("license text");
+    await expect(readFile(join(testVaultPath, "noext"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("delete_note and move_note reject them", async () => {
+    await refused(fileSystem.deleteNote({ path: "LICENSE", confirmPath: "LICENSE" }));
+    await refused(fileSystem.moveNote({ oldPath: "Makefile", newPath: "moved.md" }));
+    await writeFile(join(testVaultPath, "note.md"), "note");
+    await refused(fileSystem.moveNote({ oldPath: "note.md", newPath: "noext" }));
+    expect(await readFile(join(testVaultPath, "LICENSE"), "utf8")).toBe("license text");
+    expect(await readFile(join(testVaultPath, "Makefile"), "utf8")).toBe("all:");
+    expect(await readFile(join(testVaultPath, "note.md"), "utf8")).toBe("note");
+  });
+
+  test("folders keep working: listing, directory errors, move_file", async () => {
+    await mkdir(join(testVaultPath, "folder"));
+    await writeFile(join(testVaultPath, "folder/a.md"), "a");
+    expect((await fileSystem.listDirectory("")).files).toEqual(expect.arrayContaining(["LICENSE", "Makefile"]));
+    expect((await fileSystem.listDirectory("folder")).files).toEqual(["a.md"]);
+    expect(await fileSystem.isDirectory("folder")).toBe(true);
+    await expect(fileSystem.readNote("folder")).rejects.toThrow(/Cannot read directory/);
+    expect((await fileSystem.deleteNote({ path: "folder", confirmPath: "folder" })).message).toContain("is not a file");
+    expect((await fileSystem.moveNote({ oldPath: "folder", newPath: "x.md" })).message).toContain("Source path is a directory");
+    const moved = await fileSystem.moveFile({
+      oldPath: "LICENSE", newPath: "folder/LICENSE",
+      confirmOldPath: "LICENSE", confirmNewPath: "folder/LICENSE"
+    });
+    expect(moved.success).toBe(true);
+  });
 });
 
 test("write to new file in vault works (no symlink, ENOENT path)", async () => {
@@ -2426,5 +2542,114 @@ describe("findPathForWikiLink (#101)", () => {
     await writeFile(join(testVaultPath, "a/b/Note.md"), "# nested");
     const matches = await fileSystem.findPathForWikiLink("a/b/Note");
     expect(matches).toEqual(["a/b/Note.md"]);
+  });
+});
+
+describe("drive-qualified and cross-drive paths stay inside the vault", () => {
+  test("isInsideVault rejects Windows drive escapes", () => {
+    const v = "C:\\vault";
+    // join() nests the drive under the vault; relative() then returns an absolute path.
+    expect(isInsideVault(v, win32.resolve(win32.join(v, "C:/outside/escape.md")), win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\outside\\escape.md", win32)).toBe(false);
+    expect(isInsideVault(v, "D:\\outside\\escape.md", win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\", win32)).toBe(false);
+    expect(isInsideVault(v, "C:\\vault", win32)).toBe(true);
+    expect(isInsideVault(v, "C:\\vault\\notes\\a.md", win32)).toBe(true);
+    expect(isInsideVault(v, "C:\\vault\\..notes\\a.md", win32)).toBe(true);
+  });
+
+  test("isInsideVault on POSIX", () => {
+    expect(isInsideVault("/vault", "/outside/a.md", posix)).toBe(false);
+    expect(isInsideVault("/vault", "/vault/../x.md", posix)).toBe(false);
+    expect(isInsideVault("/vault", "/vault/a.md", posix)).toBe(true);
+  });
+
+  test.each(["C:/outside/escape.md", "D:/outside/escape.md", "c:\\outside\\escape.md"])(
+    "every note tool rejects %s",
+    async (p) => {
+      // Drive paths fail either the colon rule in PathFilter or the
+      // traversal check in resolvePath, depending on which runs first.
+      const msg = /Path traversal not allowed|Access denied/;
+      await expect(fileSystem.writeNote({ path: p, content: "x", mode: "overwrite" })).rejects.toThrow(msg);
+      await expect(fileSystem.writeNote({ path: p, content: "x", mode: "append" })).rejects.toThrow(msg);
+      await expect(fileSystem.readNote(p)).rejects.toThrow(msg);
+      const patch = await fileSystem.patchNote({ path: p, oldString: "a", newString: "b" });
+      expect(patch.success).toBe(false);
+      expect(patch.message).toMatch(msg);
+      expect(await readdir(testVaultPath)).toEqual([]);
+    },
+  );
+});
+
+test("a note symlink to a non-note file is not readable", async () => {
+  await writeFile(join(testVaultPath, "LICENSE"), "lic");
+  await writeFile(join(testVaultPath, "real.md"), "# ok");
+  await symlink("LICENSE", join(testVaultPath, "a.md"));
+  await symlink("real.md", join(testVaultPath, "b.md"));
+  await expect(fileSystem.readNote("a.md")).rejects.toThrow(/Access denied/);
+  expect((await fileSystem.readNote("b.md")).content).toContain("# ok");
+});
+
+describe("move_file keeps notes and non-notes apart", () => {
+  const move = (oldPath: string, newPath: string) =>
+    fileSystem.moveFile({ oldPath, newPath, confirmOldPath: oldPath, confirmNewPath: newPath });
+
+  test.each([
+    ["LICENSE", "LICENSE.md"],
+    ["credentials.json", "c.md"],
+  ])("rejects non-note %s -> note %s", async (from, to) => {
+    await writeFile(join(testVaultPath, from), "secret");
+    const result = await move(from, to);
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Access denied");
+    expect(existsSync(join(testVaultPath, to))).toBe(false);
+    expect(await readFile(join(testVaultPath, from), "utf-8")).toBe("secret");
+  });
+
+  test("rejects note -> non-note", async () => {
+    await writeFile(join(testVaultPath, "payload.md"), "#!/bin/sh\necho pwned");
+    const result = await move("payload.md", "run.sh");
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Access denied");
+    expect(existsSync(join(testVaultPath, "run.sh"))).toBe(false);
+  });
+
+  test.each([
+    ["a.md", "folder/b.md"],
+    ["photo.png", "photo.jpg"],
+  ])("allows same-class move %s -> %s", async (from, to) => {
+    await writeFile(join(testVaultPath, from), "data");
+    const result = await move(from, to);
+    expect(result.success).toBe(true);
+    expect(await readFile(join(testVaultPath, to), "utf-8")).toBe("data");
+  });
+});
+
+describe("real paths come from realpathSync.native", () => {
+  // On Windows the JS realpathSync leaves 8.3 short names (GIT~1, OBSIDI~1)
+  // unexpanded, so the deny-list saw GIT~1 instead of .git. That cannot run
+  // here; these cases cover the same native-vs-typed gap on case-insensitive
+  // or Unicode-folding filesystems (macOS APFS) and skip elsewhere.
+  test("vault opened with a case variant resolves to the on-disk name", async (ctx) => {
+    await mkdir(join(testVaultPath, "Vault"));
+    const typed = join(testVaultPath, "vault");
+    if (!existsSync(typed)) ctx.skip();
+    await writeFile(join(testVaultPath, "Vault", "n.md"), "# n");
+    const service = new FileSystemService(typed);
+    expect(service.getVaultPath()).toBe(realpathSync.native(typed));
+    expect(service.getVaultPath().endsWith("Vault")).toBe(true);
+    expect((await service.readNote("n.md")).content).toContain("# n");
+    expect((await service.readNote(join(typed, "n.md"))).content).toContain("# n");
+  });
+
+  test("a name the filesystem folds onto a restricted folder is denied", async (ctx) => {
+    // APFS folds U+017F (long s) to s, so this name opens node_modules.
+    const folded = "node_module" + String.fromCharCode(0x17f);
+    await mkdir(join(testVaultPath, "node_modules"));
+    await writeFile(join(testVaultPath, "node_modules", "x.md"), "nm");
+    if (!existsSync(join(testVaultPath, folded, "x.md"))) ctx.skip();
+    await expect(fileSystem.readNote(`${folded}/x.md`)).rejects.toThrow(/Access denied/);
+    await expect(fileSystem.writeNote({ path: `${folded}/new.md`, content: "x" })).rejects.toThrow(/Access denied/);
+    expect(existsSync(join(testVaultPath, "node_modules", "new.md"))).toBe(false);
   });
 });

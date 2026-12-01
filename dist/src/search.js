@@ -41,7 +41,7 @@ export class SearchService {
         const allowedFiles = [];
         for (const fullPath of markdownFiles) {
             const relativePath = fullPath.substring(prefixLen).replace(/\\/g, '/');
-            if (!this.pathFilter.isAllowed(relativePath))
+            if (!this.pathFilter.isAllowedNote(relativePath))
                 continue;
             // Scope to the requested subtree, and skip excluded subtrees, before I/O
             if (normalizedPrefix && !isUnderSubtree(relativePath, normalizedPrefix))

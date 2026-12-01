@@ -16,6 +16,9 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Recent Updates
 
+- **v0.18.7 (December 2026):** `move_file` can no longer turn a non-note file into a note or a note into another file type. On Windows, short names like `GIT~1` and stream names can no longer reach restricted folders.
+- **v0.18.6 (December 2026):** Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`.
+- **v0.18.5 (November 2026):** On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`.
 - **v0.18.4 (November 2026):** Absolute note paths now work when the vault is opened through a symlink. Reads no longer fail, and writes land in the right folder. ([#284](https://github.com/bitbonsai/mcpvault/pull/284))
 - **v0.18.3 (November 2026):** Note metadata now recognizes frontmatter in CRLF notes. LF behavior and note contents stay unchanged.
 - **v0.18.2 (October 2026):** CRLF notes keep their tags and line endings. JavaScript frontmatter is treated as note content and never executed. ([#163](https://github.com/bitbonsai/mcpvault/pull/163), thanks [@badigit](https://github.com/badigit))
@@ -46,6 +49,17 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 - **v0.7.3:** Bug fix for folder detection with dots in names + dependency updates ([PR #15](https://github.com/bitbonsai/mcpvault/pull/15))
 - **v0.7.2:** Security hardening - TOCTOU fixes, regex injection prevention, comprehensive CI/CD ([PR #12](https://github.com/bitbonsai/mcpvault/pull/12))
 - [See full changelog](https://github.com/bitbonsai/mcpvault/blob/main/CHANGELOG.md)
+
+## Security
+
+Use v0.18.7 or later. These advisories are fixed:
+
+- [GHSA-2rq3-fph9-7r5q](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-2rq3-fph9-7r5q) (fixed in 0.18.7): `move_file` could rename a non-note file to a note, and on Windows, short and stream names could reach restricted folders.
+- [GHSA-mh7j-5mh9-pr4f](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-mh7j-5mh9-pr4f) (fixed in 0.18.6): A symlink inside the vault could reach `.git` and `.obsidian`.
+- [GHSA-6p6m-m29v-3gc6](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-6p6m-m29v-3gc6) (fixed in 0.18.6): Files without a note extension passed the note allowlist.
+- [GHSA-rm42-xq32-mp8x](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-rm42-xq32-mp8x) (fixed in 0.18.5): On Windows, a drive-qualified path could write outside the vault.
+
+Found a problem? Report it privately through [GitHub private vulnerability reporting](https://github.com/bitbonsai/mcpvault/security/advisories/new). See [all advisories](https://github.com/bitbonsai/mcpvault/security/advisories).
 
 ## Navigation
 
