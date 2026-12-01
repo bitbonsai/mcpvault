@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.6] - 2026-12-01
+
+### Security
+- Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Reads, listings, deletes and moves now check where a link points, and `list_directory` hides links into restricted folders.
+- Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`, and a note symlink must point to a note. Folders and `move_file` work as before.
+
+### Dependencies
+- Updated `cross-spawn` to 7.1.2 for GHSA-ghv9-86vm-4v8m. It is reached only through system-trash support on Linux, which does not spawn batch files.
+
 ## [0.18.5] - 2026-11-29
 
 ### Security

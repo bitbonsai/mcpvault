@@ -218,7 +218,8 @@ describe('atomic and serialized note writes', () => {
   test.each(['', 'folder.md'])('directory target %s is rejected before creating a temporary file', async (path) => {
     if (path) await fs.mkdir(join(vault, path));
     const open = vi.spyOn(fs, 'open').mockClear();
-    await expect(service.writeNote({ path, content: 'must stay inside vault' })).rejects.toThrow('non-regular file');
+    // The vault root has no note extension, so it is refused before the regular-file check.
+    await expect(service.writeNote({ path, content: 'must stay inside vault' })).rejects.toThrow(path ? 'non-regular file' : 'Access denied');
     expect(open).not.toHaveBeenCalled();
     expect((await fs.stat(join(vault, path))).isDirectory()).toBe(true);
   });
