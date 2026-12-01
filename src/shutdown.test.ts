@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { spawn, ChildProcessWithoutNullStreams } from "child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
@@ -23,6 +23,50 @@ async function spawnServer(vaultPath: string): Promise<ChildProcessWithoutNullSt
   });
 }
 
+// Send an MCP initialize request and resolve once the server answers it.
+// A response proves the entry point booted and the stdio transport is live,
+// so the shutdown signal that follows can't race process startup.
+function waitForReady(child: ChildProcessWithoutNullStreams, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let buffer = "";
+    const timer = setTimeout(() => {
+      child.stdout.off("data", onData);
+      reject(new Error(`server did not answer initialize within ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    function onData(chunk: Buffer) {
+      buffer += chunk.toString("utf8");
+      for (const line of buffer.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          if (JSON.parse(line).id === 1) {
+            clearTimeout(timer);
+            child.stdout.off("data", onData);
+            resolve();
+            return;
+          }
+        } catch {
+          // Partial line; wait for more data.
+        }
+      }
+    }
+
+    child.stdout.on("data", onData);
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "shutdown-test", version: "0.0.0" },
+        },
+      }) + "\n",
+    );
+  });
+}
+
 function waitForExit(child: ChildProcessWithoutNullStreams, timeoutMs: number): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -41,10 +85,8 @@ test("stdio server exits when the client closes stdin (EOF)", async () => {
   const child = await spawnServer(vaultPath);
 
   try {
+    await waitForReady(child, 15000);
     const exitPromise = waitForExit(child, 4000);
-    // Give the server a moment to finish booting before simulating the
-    // client disconnecting.
-    await new Promise((resolve) => setTimeout(resolve, 500));
     child.stdin.end();
 
     const exitCode = await exitPromise;
@@ -53,15 +95,15 @@ test("stdio server exits when the client closes stdin (EOF)", async () => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await rm(vaultPath, { recursive: true }).catch(() => {});
   }
-}, 10000);
+}, 30000);
 
 test("stdio server exits on SIGTERM", async () => {
   const vaultPath = await mkdtemp(join(tmpdir(), "mcpvault-shutdown-"));
   const child = await spawnServer(vaultPath);
 
   try {
+    await waitForReady(child, 15000);
     const exitPromise = waitForExit(child, 4000);
-    await new Promise((resolve) => setTimeout(resolve, 500));
     child.kill("SIGTERM");
 
     const exitCode = await exitPromise;
@@ -70,4 +112,4 @@ test("stdio server exits on SIGTERM", async () => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await rm(vaultPath, { recursive: true }).catch(() => {});
   }
-}, 10000);
+}, 30000);
