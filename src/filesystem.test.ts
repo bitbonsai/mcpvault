@@ -4,6 +4,7 @@ import { PathFilter } from "./pathfilter.js";
 import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink } from "fs/promises";
 import { join, relative, win32, posix } from "path";
 import { tmpdir, homedir } from "os";
+import { existsSync, realpathSync } from "fs";
 
 // ESM namespace exports are not configurable, so spyOn cannot reach the
 // bindings filesystem.ts already imported. Faults are injected at the
@@ -2566,7 +2567,9 @@ describe("drive-qualified and cross-drive paths stay inside the vault", () => {
   test.each(["C:/outside/escape.md", "D:/outside/escape.md", "c:\\outside\\escape.md"])(
     "every note tool rejects %s",
     async (p) => {
-      const msg = /Path traversal not allowed/;
+      // Drive paths fail either the colon rule in PathFilter or the
+      // traversal check in resolvePath, depending on which runs first.
+      const msg = /Path traversal not allowed|Access denied/;
       await expect(fileSystem.writeNote({ path: p, content: "x", mode: "overwrite" })).rejects.toThrow(msg);
       await expect(fileSystem.writeNote({ path: p, content: "x", mode: "append" })).rejects.toThrow(msg);
       await expect(fileSystem.readNote(p)).rejects.toThrow(msg);
@@ -2585,4 +2588,68 @@ test("a note symlink to a non-note file is not readable", async () => {
   await symlink("real.md", join(testVaultPath, "b.md"));
   await expect(fileSystem.readNote("a.md")).rejects.toThrow(/Access denied/);
   expect((await fileSystem.readNote("b.md")).content).toContain("# ok");
+});
+
+describe("move_file keeps notes and non-notes apart", () => {
+  const move = (oldPath: string, newPath: string) =>
+    fileSystem.moveFile({ oldPath, newPath, confirmOldPath: oldPath, confirmNewPath: newPath });
+
+  test.each([
+    ["LICENSE", "LICENSE.md"],
+    ["credentials.json", "c.md"],
+  ])("rejects non-note %s -> note %s", async (from, to) => {
+    await writeFile(join(testVaultPath, from), "secret");
+    const result = await move(from, to);
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Access denied");
+    expect(existsSync(join(testVaultPath, to))).toBe(false);
+    expect(await readFile(join(testVaultPath, from), "utf-8")).toBe("secret");
+  });
+
+  test("rejects note -> non-note", async () => {
+    await writeFile(join(testVaultPath, "payload.md"), "#!/bin/sh\necho pwned");
+    const result = await move("payload.md", "run.sh");
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Access denied");
+    expect(existsSync(join(testVaultPath, "run.sh"))).toBe(false);
+  });
+
+  test.each([
+    ["a.md", "folder/b.md"],
+    ["photo.png", "photo.jpg"],
+  ])("allows same-class move %s -> %s", async (from, to) => {
+    await writeFile(join(testVaultPath, from), "data");
+    const result = await move(from, to);
+    expect(result.success).toBe(true);
+    expect(await readFile(join(testVaultPath, to), "utf-8")).toBe("data");
+  });
+});
+
+describe("real paths come from realpathSync.native", () => {
+  // On Windows the JS realpathSync leaves 8.3 short names (GIT~1, OBSIDI~1)
+  // unexpanded, so the deny-list saw GIT~1 instead of .git. That cannot run
+  // here; these cases cover the same native-vs-typed gap on case-insensitive
+  // or Unicode-folding filesystems (macOS APFS) and skip elsewhere.
+  test("vault opened with a case variant resolves to the on-disk name", async (ctx) => {
+    await mkdir(join(testVaultPath, "Vault"));
+    const typed = join(testVaultPath, "vault");
+    if (!existsSync(typed)) ctx.skip();
+    await writeFile(join(testVaultPath, "Vault", "n.md"), "# n");
+    const service = new FileSystemService(typed);
+    expect(service.getVaultPath()).toBe(realpathSync.native(typed));
+    expect(service.getVaultPath().endsWith("Vault")).toBe(true);
+    expect((await service.readNote("n.md")).content).toContain("# n");
+    expect((await service.readNote(join(typed, "n.md"))).content).toContain("# n");
+  });
+
+  test("a name the filesystem folds onto a restricted folder is denied", async (ctx) => {
+    // APFS folds U+017F (long s) to s, so this name opens node_modules.
+    const folded = "node_module" + String.fromCharCode(0x17f);
+    await mkdir(join(testVaultPath, "node_modules"));
+    await writeFile(join(testVaultPath, "node_modules", "x.md"), "nm");
+    if (!existsSync(join(testVaultPath, folded, "x.md"))) ctx.skip();
+    await expect(fileSystem.readNote(`${folded}/x.md`)).rejects.toThrow(/Access denied/);
+    await expect(fileSystem.writeNote({ path: `${folded}/new.md`, content: "x" })).rejects.toThrow(/Access denied/);
+    expect(existsSync(join(testVaultPath, "node_modules", "new.md"))).toBe(false);
+  });
 });

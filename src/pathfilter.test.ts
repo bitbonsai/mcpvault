@@ -461,4 +461,12 @@ describe("PathFilter", () => {
       expect(filter.isAllowed("LICENSE")).toBe(true);
     });
   });
+  test("segments with a colon (NTFS stream names) are blocked", () => {
+    const filter = new PathFilter();
+    for (const p of ["node_modules::$INDEX_ALLOCATION/x.md", "note.md:stream", "a/b:c/d.md"]) {
+      expect(filter.isAllowed(p)).toBe(false);
+      expect(filter.isAllowedForListing(p)).toBe(false);
+    }
+    expect(filter.isAllowed("notes/plain.md")).toBe(true);
+  });
 });

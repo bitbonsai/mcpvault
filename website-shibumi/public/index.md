@@ -16,6 +16,7 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Recent Updates
 
+- **v0.18.7 (December 2026):** `move_file` can no longer turn a non-note file into a note or a note into another file type. On Windows, short names like `GIT~1` and stream names can no longer reach restricted folders.
 - **v0.18.6 (December 2026):** Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`.
 - **v0.18.5 (November 2026):** On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`.
 - **v0.18.4 (November 2026):** Absolute note paths now work when the vault is opened through a symlink. Reads no longer fail, and writes land in the right folder. ([#284](https://github.com/bitbonsai/mcpvault/pull/284))

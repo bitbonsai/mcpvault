@@ -38,6 +38,16 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.18.6",
+    date: "December 2026",
+    body: (
+      <>
+        Symlinks inside the vault can no longer reach <code>.git</code>, <code>.obsidian</code> or other restricted folders.
+        Note tools now reject files without a note extension, such as <code>LICENSE</code> or <code>Makefile</code>.
+      </>
+    ),
+  },
+  {
     version: "v0.18.5",
     date: "November 2026",
     body: (
@@ -531,7 +541,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.18.6</span>
+              Recent updates <span class="version-pill">v0.18.7</span>
             </h3>
             <button
               type="button"
@@ -557,8 +567,8 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.18.6 (December 2026):</span> Symlinks inside the vault can no longer reach <code>.git</code>, <code>.obsidian</code> or other restricted folders.
-            Note tools now reject files without a note extension, such as <code>LICENSE</code> or <code>Makefile</code>.
+            <span class="entry-version">v0.18.7 (December 2026):</span> <code>move_file</code> can no longer turn a non-note file into a note or a note into another file type.
+            On Windows, short names like <code>GIT~1</code> and stream names can no longer reach restricted folders.
           </p>
 
           <div id="older-updates" class="older-updates is-collapsed" data-updates-panel x-bind:class="{ 'is-expanded': expanded, 'is-collapsed': !expanded }">

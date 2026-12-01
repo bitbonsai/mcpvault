@@ -86,7 +86,9 @@ export class FileSystemService {
     const resolved = resolve(vaultPath);
     this.lexicalVaultPath = resolved;
     try {
-      this.vaultPath = realpathSync(resolved);
+      // native returns the on-disk name (case, Unicode folding, Windows 8.3
+      // short names expanded), matching what resolvePath compares against.
+      this.vaultPath = realpathSync.native(resolved);
     } catch {
       // Vault path doesn't exist yet or is inaccessible; fall back to lexical resolution
       this.vaultPath = resolved;
@@ -145,7 +147,10 @@ export class FileSystemService {
     let candidate = fullPath;
     while (true) {
       try {
-        const realPath = realpathSync(candidate);
+        // The JS realpathSync keeps names as typed: on Windows GIT~1 stays GIT~1
+        // instead of .git, and on macOS node_moduleſ stays as typed though APFS
+        // opens node_modules. native returns the on-disk name the deny-list needs.
+        const realPath = realpathSync.native(candidate);
         if (!isInsideVault(this.vaultPath, realPath)) {
           throw new Error(`Symlink target is outside vault: ${relativePath}. Symbolic links must resolve to a path within the vault directory.`);
         }
@@ -487,7 +492,7 @@ export class FileSystemService {
           // Follow symlinks that resolve inside the vault
           try {
             const entryFullPath = join(fullPath, entry.name);
-            const realPath = realpathSync(entryFullPath);
+            const realPath = realpathSync.native(entryFullPath);
             if (!isInsideVault(this.vaultPath, realPath)) {
               continue; // Symlink target outside vault, skip silently
             }
@@ -847,6 +852,17 @@ export class FileSystemService {
         oldPath,
         newPath,
         message: `Access denied: ${newPath}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`
+      };
+    }
+
+    // A rename must not turn a non-note (LICENSE, credentials.json) into a
+    // readable note, or a written note into a non-note (run.sh).
+    if (this.pathFilter.isAllowedNote(oldPath) !== this.pathFilter.isAllowedNote(newPath)) {
+      return {
+        success: false,
+        oldPath,
+        newPath,
+        message: `Access denied: ${oldPath} -> ${newPath}. move_file cannot move a note to a non-note path or a non-note file to a note path.`
       };
     }
 

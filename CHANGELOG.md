@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.7] - 2026-12-01
+
+### Security
+- `move_file` rejects moves between a note and a non-note path, so a file such as `LICENSE` can no longer be renamed to `.md` and read, and a note can no longer become `run.sh`. Moves within one class still work.
+- Paths resolve to their on-disk names before the deny-list runs. On Windows, 8.3 short names such as `GIT~1` no longer reach `.git`, and on macOS, case-folding variants such as `node_moduleſ` no longer reach `node_modules`. Path segments containing a colon, including NTFS stream names, are rejected.
+
 ## [0.18.6] - 2026-12-01
 
 ### Security
