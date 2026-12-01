@@ -326,7 +326,7 @@ describe("CRLF notes", () => {
 
   test("appending to a CRLF note does not corrupt frontmatter", () => {
     const parsed = handler.parse(crlfNote);
-    const out = handler.preserveStringify(parsed.matter, {}, parsed.content + "appended\r\n");
+    const out = handler.preserveStringify(parsed.matter!, {}, parsed.content + "appended\r\n");
 
     expect(handler.parse(out).frontmatter.tags).toEqual(["a"]);
     expect(out).toContain("appended");

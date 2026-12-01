@@ -50,6 +50,17 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 - **v0.7.2:** Security hardening - TOCTOU fixes, regex injection prevention, comprehensive CI/CD ([PR #12](https://github.com/bitbonsai/mcpvault/pull/12))
 - [See full changelog](https://github.com/bitbonsai/mcpvault/blob/main/CHANGELOG.md)
 
+## Security
+
+Use v0.18.7 or later. These advisories are fixed:
+
+- [GHSA-2rq3-fph9-7r5q](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-2rq3-fph9-7r5q) (fixed in 0.18.7): `move_file` could rename a non-note file to a note, and on Windows, short and stream names could reach restricted folders.
+- [GHSA-mh7j-5mh9-pr4f](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-mh7j-5mh9-pr4f) (fixed in 0.18.6): A symlink inside the vault could reach `.git` and `.obsidian`.
+- [GHSA-6p6m-m29v-3gc6](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-6p6m-m29v-3gc6) (fixed in 0.18.6): Files without a note extension passed the note allowlist.
+- [GHSA-rm42-xq32-mp8x](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-rm42-xq32-mp8x) (fixed in 0.18.5): On Windows, a drive-qualified path could write outside the vault.
+
+Found a problem? Report it privately through [GitHub private vulnerability reporting](https://github.com/bitbonsai/mcpvault/security/advisories/new). See [all advisories](https://github.com/bitbonsai/mcpvault/security/advisories).
+
 ## Navigation
 
 - [Install](/install.md) - Configuration for all supported platforms
