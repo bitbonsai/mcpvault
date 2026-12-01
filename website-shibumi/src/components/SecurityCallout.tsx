@@ -1,7 +1,10 @@
 /**
  * "Security" callout on the home page. Lists recent vault-boundary
- * advisories and how to report a new one. Styled like UpdateCallout;
- * the Markdown counterpart is the "## Security" section in public/index.md.
+ * advisories and how to report a new one. Expands and collapses like
+ * UpdateCallout: it reuses the `updatesCallout` Alpine module and the
+ * shared toggle/panel styles in home.css. The list stays in the DOM when
+ * collapsed (clipped, not hidden), so it works without JavaScript.
+ * The Markdown counterpart is the "## Security" section in public/index.md.
  */
 import { ShieldIcon } from "./icons";
 
@@ -16,35 +19,63 @@ const ADVISORIES = [
 
 export function SecurityCallout() {
   return (
-    <section data-component="security-callout" aria-labelledby="security-heading">
+    <section data-component="security-callout" aria-labelledby="security-heading" x-data="updatesCallout">
       <div class="callout-inner">
         <div class="callout-icon">
           <ShieldIcon className="icon" />
         </div>
         <div class="callout-body">
-          <h3 id="security-heading">Security</h3>
-          <p>Use v0.18.7 or later. These advisories are fixed:</p>
-          <ul>
-            {ADVISORIES.map((advisory) => (
-              <li>
-                <a href={`${ADVISORIES_URL}/${advisory.id}`} target="_blank" rel="noopener noreferrer">
-                  {advisory.id}
-                </a>{" "}
-                (fixed in {advisory.fixedIn}): {advisory.summary}
-              </li>
-            ))}
-          </ul>
-          <p>
-            Found a problem? Report it privately through{" "}
-            <a href={`${ADVISORIES_URL}/new`} target="_blank" rel="noopener noreferrer">
-              GitHub private vulnerability reporting
-            </a>
-            . See{" "}
-            <a href={ADVISORIES_URL} target="_blank" rel="noopener noreferrer">
-              all advisories
-            </a>
-            .
-          </p>
+          <div class="updates-heading">
+            <h3 id="security-heading">
+              Security <span class="version-pill">use v0.18.7+</span>
+            </h3>
+            <button
+              type="button"
+              class="updates-toggle updates-toggle-compact"
+              aria-expanded="false"
+              aria-controls="security-advisories"
+              aria-label="Show advisories"
+              title="Show advisories"
+              x-on:click="toggle()"
+              x-bind:aria-expanded="expanded"
+              x-bind:class="{ 'is-expanded': expanded }"
+              x-bind:aria-label="expanded ? 'Show less' : 'Show advisories'"
+              x-bind:title="expanded ? 'Show less' : 'Show advisories'"
+            >
+              <span class="sr-only" x-text="expanded ? 'Show less' : 'Show advisories'">
+                Show advisories
+              </span>
+              <svg class="updates-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+              </svg>
+            </button>
+          </div>
+
+          <p class="latest-update">Use v0.18.7 or later. These advisories are fixed:</p>
+
+          <div id="security-advisories" class="older-updates is-collapsed" x-bind:class="{ 'is-expanded': expanded, 'is-collapsed': !expanded }">
+            <ul>
+              {ADVISORIES.map((advisory) => (
+                <li>
+                  <a href={`${ADVISORIES_URL}/${advisory.id}`} target="_blank" rel="noopener noreferrer">
+                    {advisory.id}
+                  </a>{" "}
+                  (fixed in {advisory.fixedIn}): {advisory.summary}
+                </li>
+              ))}
+            </ul>
+            <p>
+              Found a problem? Report it privately through{" "}
+              <a href={`${ADVISORIES_URL}/new`} target="_blank" rel="noopener noreferrer">
+                GitHub private vulnerability reporting
+              </a>
+              . See{" "}
+              <a href={ADVISORIES_URL} target="_blank" rel="noopener noreferrer">
+                all advisories
+              </a>
+              .
+            </p>
+          </div>
         </div>
       </div>
     </section>

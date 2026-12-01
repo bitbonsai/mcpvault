@@ -203,6 +203,9 @@ describe("security callout", () => {
     const body = await (await app.request("/")).text();
     const markdown = await Bun.file(join(import.meta.dir, "../../public/index.md")).text();
     expect(body).toContain('data-component="security-callout"');
+    // Collapsible like Recent updates, collapsed by default without JS.
+    expect(body).toContain('aria-controls="security-advisories"');
+    expect(body).toContain('id="security-advisories" class="older-updates is-collapsed"');
     for (const content of [body, markdown]) {
       expect(content).toContain("Use v0.18.7 or later.");
       for (const id of ["GHSA-2rq3-fph9-7r5q", "GHSA-mh7j-5mh9-pr4f", "GHSA-6p6m-m29v-3gc6", "GHSA-rm42-xq32-mp8x"]) {
