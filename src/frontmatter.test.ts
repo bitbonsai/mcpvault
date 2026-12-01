@@ -340,3 +340,17 @@ describe("CRLF notes", () => {
     expect(handler.parse(out).frontmatter.tags).toEqual(["a"]);
   });
 });
+
+describe("flow-style lists stay unpadded (#288)", () => {
+  test.each(["\n", "\r\n"])("appending and prepending keep frontmatter byte-identical (%j)", (eol) => {
+    const fm = `---${eol}tags: [mcpvault-eval, fixture]${eol}---${eol}`;
+    const parsed = handler.parse(`${fm}Body${eol}`);
+    expect(handler.preserveStringify(parsed.matter!, {}, parsed.content + "more")).toBe(`${fm}Body${eol}more`);
+    expect(handler.preserveStringify(parsed.matter!, {}, "more" + parsed.content)).toBe(`${fm}moreBody${eol}`);
+  });
+
+  test("updateFrontmatter leaves an untouched flow list byte-identical", () => {
+    const out = handler.updateFrontmatter("---\ntags: [mcpvault-eval, fixture]\n---\nBody\n", { status: "x" });
+    expect(out).toBe("---\ntags: [mcpvault-eval, fixture]\nstatus: x\n---\nBody\n");
+  });
+});
