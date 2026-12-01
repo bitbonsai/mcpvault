@@ -38,6 +38,21 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.18.8",
+    date: "December 2026",
+    body: (
+      <>
+        Appends and frontmatter updates no longer pad untouched lists like <code>tags: [a, b]</code>.
+        <code>get_notes_info</code> reports missing and denied paths instead of dropping them (
+        <a href="https://github.com/bitbonsai/mcpvault/issues/288" target="_blank" rel="noopener noreferrer">#288</a>,{" "}
+        <a href="https://github.com/bitbonsai/mcpvault/issues/290" target="_blank" rel="noopener noreferrer">#290</a>
+        , thanks{" "}
+        <a href="https://github.com/bayamo" target="_blank" rel="noopener noreferrer">@bayamo</a>
+        ).
+      </>
+    ),
+  },
+  {
     version: "v0.18.7",
     date: "December 2026",
     body: (
@@ -551,7 +566,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.18.8</span>
+              Recent updates <span class="version-pill">v0.18.9</span>
             </h3>
             <button
               type="button"
@@ -577,10 +592,10 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.18.8 (December 2026):</span> Appends and frontmatter updates no longer pad untouched lists like <code>tags: [a, b]</code>.
-            <code>get_notes_info</code> reports missing and denied paths instead of dropping them (
-            <a href="https://github.com/bitbonsai/mcpvault/issues/288" target="_blank" rel="noopener noreferrer">#288</a>,{" "}
-            <a href="https://github.com/bitbonsai/mcpvault/issues/290" target="_blank" rel="noopener noreferrer">#290</a>
+            <span class="entry-version">v0.18.9 (December 2026):</span> <code>list_all_tags</code> takes optional <code>limit</code> and <code>minCount</code> for large vaults.
+            Obsidian links in tool results now open the note on macOS and Linux (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/291" target="_blank" rel="noopener noreferrer">#291</a>,{" "}
+            <a href="https://github.com/bitbonsai/mcpvault/issues/283" target="_blank" rel="noopener noreferrer">#283</a>
             , thanks{" "}
             <a href="https://github.com/bayamo" target="_blank" rel="noopener noreferrer">@bayamo</a>
             ).
