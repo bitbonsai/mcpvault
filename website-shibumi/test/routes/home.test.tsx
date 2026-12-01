@@ -76,6 +76,8 @@ describe("GET / (HTML)", () => {
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
       expect(content).toContain(`v${packageVersion} (December 2026)`);
+      expect(content).toContain("can no longer turn a non-note file into a note");
+      expect(content).toContain("v0.18.6 (December 2026)");
       expect(content).toContain("Symlinks inside the vault can no longer reach");
       expect(content).toContain("Note tools now reject files without a note extension");
       expect(content).toContain("v0.18.5 (November 2026)");
