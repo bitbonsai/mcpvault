@@ -45,8 +45,8 @@ describe("GET /demo/ (HTML)", () => {
 
   test("loads the page-specific stylesheet after the shared one", async () => {
     const body = await (await app.request("/demo/")).text();
-    const sharedIndex = body.indexOf('href="/styles/shared.css"');
-    const pageIndex = body.indexOf('href="/styles/demo.css"');
+    const sharedIndex = body.indexOf('href="/styles/shared.css?v=');
+    const pageIndex = body.indexOf('href="/styles/demo.css?v=');
     expect(sharedIndex).toBeGreaterThan(-1);
     expect(pageIndex).toBeGreaterThan(sharedIndex);
   });
@@ -114,7 +114,7 @@ describe("GET /demo/ (HTML)", () => {
 describe("GET /demo/ (Alpine interactivity, Phase 3 step 1)", () => {
   test("loads the bundled Alpine client script", async () => {
     const body = await (await app.request("/demo/")).text();
-    expect(body).toContain('<script type="module" src="/client/alpine.js">');
+    expect(body).toContain('<script type="module" src="/client/alpine.js?v=');
   });
 
   test("names the interactiveDemo module on the section root", async () => {
