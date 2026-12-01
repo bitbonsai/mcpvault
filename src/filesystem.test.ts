@@ -2682,3 +2682,20 @@ describe("real paths come from realpathSync.native", () => {
     expect(existsSync(join(testVaultPath, "node_modules", "new.md"))).toBe(false);
   });
 });
+
+describe("flow-style frontmatter lists (#288)", () => {
+  const note = "---\ntags: [mcpvault-eval, fixture]\n---\nBody\n";
+  const read = async () => (await readFile(join(testVaultPath, "flow.md"), "utf-8"));
+
+  test.each(["append", "prepend"] as const)("write_note %s keeps the tags line byte-identical", async (mode) => {
+    await writeFile(join(testVaultPath, "flow.md"), note);
+    await fileSystem.writeNote({ path: "flow.md", content: "more\n", mode });
+    expect((await read()).startsWith("---\ntags: [mcpvault-eval, fixture]\n---\n")).toBe(true);
+  });
+
+  test("update_frontmatter keeps an untouched tags line byte-identical", async () => {
+    await writeFile(join(testVaultPath, "flow.md"), note);
+    await fileSystem.updateFrontmatter({ path: "flow.md", frontmatter: { status: "x" } });
+    expect(await read()).toBe("---\ntags: [mcpvault-eval, fixture]\nstatus: x\n---\nBody\n");
+  });
+});
