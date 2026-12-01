@@ -117,4 +117,4 @@ Scans all notes in the vault for frontmatter `tags` arrays and inline `#hashtags
 [{"tag": "project", "count": 12}, {"tag": "status/active", "count": 5}]
 ```
 
-Tags are case-normalized (lowercase). Nested tags like `status/active` are preserved. No parameters required (scans the whole vault). Use this before creating or organizing notes to see what tags already exist.
+Tags are case-normalized (lowercase). Nested tags like `status/active` are preserved. It always scans the whole vault. On large vaults, pass `minCount` to drop tags used fewer times than the given number, and `limit` to keep only the first N tags after that. Both are optional positive integers. Use this before creating or organizing notes to see what tags already exist.

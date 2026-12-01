@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `list_all_tags` takes two optional parameters for large vaults: `minCount` drops tags used fewer times than the given number, and `limit` returns only the N most frequent tags. `minCount` applies first. Each must be a positive integer. Without them the output is unchanged ([#291](https://github.com/bitbonsai/mcpvault/issues/291), thanks [@bayamo](https://github.com/bayamo))
+
 ## [0.18.8] - 2026-12-01
 
 ### Fixed
