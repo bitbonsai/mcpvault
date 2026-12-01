@@ -44,8 +44,8 @@ describe("GET /skill/ (HTML)", () => {
 
   test("loads the page-specific stylesheet after the shared one", async () => {
     const body = await (await app.request("/skill/")).text();
-    const sharedIndex = body.indexOf('href="/styles/shared.css"');
-    const pageIndex = body.indexOf('href="/styles/skill.css"');
+    const sharedIndex = body.indexOf('href="/styles/shared.css?v=');
+    const pageIndex = body.indexOf('href="/styles/skill.css?v=');
     expect(sharedIndex).toBeGreaterThan(-1);
     expect(pageIndex).toBeGreaterThan(sharedIndex);
   });

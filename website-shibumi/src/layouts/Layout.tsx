@@ -38,6 +38,7 @@
 import { raw } from "hono/html";
 import { BackgroundWatermark } from "../components/BackgroundWatermark";
 import { FONT_LOADER_SCRIPT, structuredDataJson } from "../lib/csp";
+import { versionedAsset } from "../lib/asset-version";
 import { packageVersion } from "../lib/version";
 
 const SITE_URL = "https://mcpvault.org";
@@ -128,8 +129,8 @@ export function Layout({ title = DEFAULT_TITLE, description = DEFAULT_DESCRIPTIO
         */}
         <script>{raw(FONT_LOADER_SCRIPT)}</script>
 
-        <link rel="stylesheet" href="/styles/shared.css" />
-        {pageStylesheet ? <link rel="stylesheet" href={pageStylesheet} /> : null}
+        <link rel="stylesheet" href={versionedAsset("/styles/shared.css")} />
+        {pageStylesheet ? <link rel="stylesheet" href={versionedAsset(pageStylesheet)} /> : null}
 
         <script type="application/ld+json">{raw(jsonLd)}</script>
       </head>
@@ -142,7 +143,7 @@ export function Layout({ title = DEFAULT_TITLE, description = DEFAULT_DESCRIPTIO
 
         <div data-component="app-shell">{children}</div>
 
-        {clientScript ? <script type="module" src={clientScript}></script> : null}
+        {clientScript ? <script type="module" src={versionedAsset(clientScript)}></script> : null}
 
         <script defer src="https://cdn.counter.dev/script.js" data-id="56795b69-4872-4bfc-a640-4c0a9de06db8" data-utcoffset="1"></script>
       </body>

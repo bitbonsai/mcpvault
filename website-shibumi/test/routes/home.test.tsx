@@ -41,8 +41,8 @@ describe("GET / (HTML)", () => {
 
   test("loads the page-specific stylesheet after the shared one", async () => {
     const body = await (await app.request("/")).text();
-    const sharedIndex = body.indexOf('href="/styles/shared.css"');
-    const homeIndex = body.indexOf('href="/styles/home.css"');
+    const sharedIndex = body.indexOf('href="/styles/shared.css?v=');
+    const homeIndex = body.indexOf('href="/styles/home.css?v=');
     expect(sharedIndex).toBeGreaterThan(-1);
     expect(homeIndex).toBeGreaterThan(sharedIndex);
   });
@@ -75,7 +75,12 @@ describe("GET / (HTML)", () => {
     const markdown = await Bun.file(new URL("../../public/index.md", import.meta.url)).text();
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
-      expect(content).toContain(`v${packageVersion} (November 2026)`);
+      expect(content).toContain(`v${packageVersion} (December 2026)`);
+      expect(content).toContain("can no longer turn a non-note file into a note");
+      expect(content).toContain("v0.18.6 (December 2026)");
+      expect(content).toContain("Symlinks inside the vault can no longer reach");
+      expect(content).toContain("Note tools now reject files without a note extension");
+      expect(content).toContain("v0.18.5 (November 2026)");
       expect(content).toContain("note writes can no longer escape the vault through drive-qualified paths");
       expect(content).toContain("v0.18.4 (November 2026)");
       expect(content).toContain("Absolute note paths now work when the vault is opened through a symlink.");
@@ -134,7 +139,7 @@ describe("GET / (HTML)", () => {
 describe("GET / (Alpine interactivity, Phase 3)", () => {
   test("loads the bundled Alpine client script", async () => {
     const body = await (await app.request("/")).text();
-    expect(body).toContain('<script type="module" src="/client/alpine.js">');
+    expect(body).toContain('<script type="module" src="/client/alpine.js?v=');
   });
 
   test("names the nav module and mobile menu wiring", async () => {
@@ -190,5 +195,23 @@ describe("GET /styles/home.css", () => {
     const body = await res.text();
     expect(body).toContain('[data-component="hero"]');
     expect(body).toContain('[data-page="home"]');
+  });
+});
+
+describe("security callout", () => {
+  test("HTML and Markdown list the same advisories and the reporting link", async () => {
+    const body = await (await app.request("/")).text();
+    const markdown = await Bun.file(join(import.meta.dir, "../../public/index.md")).text();
+    expect(body).toContain('data-component="security-callout"');
+    // Collapsible like Recent updates, collapsed by default without JS.
+    expect(body).toContain('aria-controls="security-advisories"');
+    expect(body).toContain('id="security-advisories" class="older-updates is-collapsed"');
+    for (const content of [body, markdown]) {
+      expect(content).toContain("Use v0.18.7 or later.");
+      for (const id of ["GHSA-2rq3-fph9-7r5q", "GHSA-mh7j-5mh9-pr4f", "GHSA-6p6m-m29v-3gc6", "GHSA-rm42-xq32-mp8x"]) {
+        expect(content).toContain("https://github.com/bitbonsai/mcpvault/security/advisories/" + id);
+      }
+      expect(content).toContain("https://github.com/bitbonsai/mcpvault/security/advisories/new");
+    }
   });
 });

@@ -44,8 +44,8 @@ describe("GET /install/ (HTML)", () => {
 
   test("loads the page-specific stylesheet after the shared one", async () => {
     const body = await (await app.request("/install/")).text();
-    const sharedIndex = body.indexOf('href="/styles/shared.css"');
-    const installIndex = body.indexOf('href="/styles/install.css"');
+    const sharedIndex = body.indexOf('href="/styles/shared.css?v=');
+    const installIndex = body.indexOf('href="/styles/install.css?v=');
     expect(sharedIndex).toBeGreaterThan(-1);
     expect(installIndex).toBeGreaterThan(sharedIndex);
   });
@@ -122,7 +122,7 @@ describe("GET /install/ (HTML)", () => {
 describe("GET /install/ (Alpine interactivity, Phase 3)", () => {
   test("loads the bundled Alpine client script", async () => {
     const body = await (await app.request("/install/")).text();
-    expect(body).toContain('<script type="module" src="/client/alpine.js">');
+    expect(body).toContain('<script type="module" src="/client/alpine.js?v=');
   });
 
   test("names the terminal module on the section root and starts the typing animation", async () => {

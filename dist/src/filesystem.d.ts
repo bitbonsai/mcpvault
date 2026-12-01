@@ -38,6 +38,7 @@ export declare class FileSystemService {
     private resolvePath;
     private withPathLock;
     private atomicWrite;
+    private isExistingDirectory;
     readNote(path: string): Promise<ParsedNote>;
     writeNote(params: NoteWriteParams): Promise<void>;
     patchNote(params: PatchNoteParams): Promise<PatchNoteResult>;
