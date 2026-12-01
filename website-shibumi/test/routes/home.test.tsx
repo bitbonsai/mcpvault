@@ -75,7 +75,10 @@ describe("GET / (HTML)", () => {
     const markdown = await Bun.file(new URL("../../public/index.md", import.meta.url)).text();
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
-      expect(content).toContain(`v${packageVersion} (November 2026)`);
+      expect(content).toContain(`v${packageVersion} (December 2026)`);
+      expect(content).toContain("Symlinks inside the vault can no longer reach");
+      expect(content).toContain("Note tools now reject files without a note extension");
+      expect(content).toContain("v0.18.5 (November 2026)");
       expect(content).toContain("note writes can no longer escape the vault through drive-qualified paths");
       expect(content).toContain("v0.18.4 (November 2026)");
       expect(content).toContain("Absolute note paths now work when the vault is opened through a symlink.");
