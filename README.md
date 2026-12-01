@@ -919,9 +919,12 @@ Get metadata for notes without reading full content.
     "size": 1024,
     "modified": 1695456000000,
     "hasFrontmatter": true
-  }
+  },
+  { "path": "note2.md", "error": "File not found: note2.md" }
 ]
 ```
+
+Each requested path gets one entry. A path that is missing or access-denied comes back as `{ path, error }` instead of metadata.
 
 ### `get_vault_stats`
 

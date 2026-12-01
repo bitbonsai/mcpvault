@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_notes_info` now returns a `{ path, error }` entry for each missing or access-denied path instead of dropping it, so callers can tell a failed path from one they never asked for. Entries for notes that exist are unchanged ([#290](https://github.com/bitbonsai/mcpvault/issues/290), thanks [@bayamo](https://github.com/bayamo))
+
 ## [0.18.7] - 2026-12-01
 
 ### Security
