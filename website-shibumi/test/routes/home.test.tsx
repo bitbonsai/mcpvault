@@ -41,8 +41,8 @@ describe("GET / (HTML)", () => {
 
   test("loads the page-specific stylesheet after the shared one", async () => {
     const body = await (await app.request("/")).text();
-    const sharedIndex = body.indexOf('href="/styles/shared.css"');
-    const homeIndex = body.indexOf('href="/styles/home.css"');
+    const sharedIndex = body.indexOf('href="/styles/shared.css?v=');
+    const homeIndex = body.indexOf('href="/styles/home.css?v=');
     expect(sharedIndex).toBeGreaterThan(-1);
     expect(homeIndex).toBeGreaterThan(sharedIndex);
   });
@@ -139,7 +139,7 @@ describe("GET / (HTML)", () => {
 describe("GET / (Alpine interactivity, Phase 3)", () => {
   test("loads the bundled Alpine client script", async () => {
     const body = await (await app.request("/")).text();
-    expect(body).toContain('<script type="module" src="/client/alpine.js">');
+    expect(body).toContain('<script type="module" src="/client/alpine.js?v=');
   });
 
   test("names the nav module and mobile menu wiring", async () => {
