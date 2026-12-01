@@ -163,10 +163,12 @@ export class FileSystemService {
           return target;
         }
         // A restricted lexical path is left to the caller's own check and message.
+        // A note alias (a.md -> LICENSE) must also land on a note.
         if (
           targetRelative &&
           this.pathFilter.isAllowedForListing(normalizedPath) &&
-          !this.pathFilter.isAllowedForListing(targetRelative)
+          (!this.pathFilter.isAllowedForListing(targetRelative) ||
+            (this.pathFilter.isAllowedNote(normalizedPath) && !this.pathFilter.isAllowedNote(targetRelative)))
         ) {
           throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
         }

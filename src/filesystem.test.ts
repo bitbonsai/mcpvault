@@ -2577,3 +2577,12 @@ describe("drive-qualified and cross-drive paths stay inside the vault", () => {
     },
   );
 });
+
+test("a note symlink to a non-note file is not readable", async () => {
+  await writeFile(join(testVaultPath, "LICENSE"), "lic");
+  await writeFile(join(testVaultPath, "real.md"), "# ok");
+  await symlink("LICENSE", join(testVaultPath, "a.md"));
+  await symlink("real.md", join(testVaultPath, "b.md"));
+  await expect(fileSystem.readNote("a.md")).rejects.toThrow(/Access denied/);
+  expect((await fileSystem.readNote("b.md")).content).toContain("# ok");
+});
