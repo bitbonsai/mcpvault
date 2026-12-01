@@ -133,15 +133,24 @@ export class FileSystemService {
                 if (!isInsideVault(this.vaultPath, realPath)) {
                     throw new Error(`Symlink target is outside vault: ${relativePath}. Symbolic links must resolve to a path within the vault directory.`);
                 }
+                // Apply the deny-list to the real target too, so an in-vault alias
+                // (e.g. gitlink -> .git) cannot reach restricted paths.
+                const target = resolve(realPath, relative(candidate, fullPath));
+                const targetRelative = relative(this.vaultPath, target);
                 if (followSymlinks) {
-                    const target = resolve(realPath, relative(candidate, fullPath));
                     if (!isInsideVault(this.vaultPath, target)) {
                         throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
                     }
-                    if (!this.pathFilter.isAllowed(relative(this.vaultPath, target))) {
+                    if (!this.pathFilter.isAllowedNote(targetRelative)) {
                         throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
                     }
                     return target;
+                }
+                // A restricted lexical path is left to the caller's own check and message.
+                if (targetRelative &&
+                    this.pathFilter.isAllowedForListing(normalizedPath) &&
+                    !this.pathFilter.isAllowedForListing(targetRelative)) {
+                    throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
                 }
                 break;
             }
@@ -232,6 +241,14 @@ export class FileSystemService {
             throw error;
         }
     }
+    async isExistingDirectory(fullPath) {
+        try {
+            return (await stat(fullPath)).isDirectory();
+        }
+        catch {
+            return false;
+        }
+    }
     async readNote(path) {
         path = this.normalizePath(path);
         const fullPath = this.resolvePath(path);
@@ -242,6 +259,9 @@ export class FileSystemService {
         const isDir = await this.isDirectory(path);
         if (isDir) {
             throw new Error(`Cannot read directory as file: ${path}. Use list_directory tool instead.`);
+        }
+        if (!this.pathFilter.isAllowedNote(path)) {
+            throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
         try {
             const content = await readFile(fullPath, 'utf-8');
@@ -265,7 +285,7 @@ export class FileSystemService {
     async writeNote(params) {
         const { content, frontmatter, mode = 'overwrite' } = params;
         const path = this.normalizePath(params.path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
         // Validate content is a defined string to prevent writing literal "undefined"
@@ -331,7 +351,7 @@ export class FileSystemService {
     async patchNote(params) {
         const { oldString, newString, replaceAll = false } = params;
         const path = this.normalizePath(params.path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             return {
                 success: false,
                 path,
@@ -430,6 +450,10 @@ export class FileSystemService {
                         if (!isInsideVault(this.vaultPath, realPath)) {
                             continue; // Symlink target outside vault, skip silently
                         }
+                        const realRelative = relative(this.vaultPath, realPath);
+                        if (realRelative && !this.pathFilter.isAllowedForListing(realRelative)) {
+                            continue; // Symlink target is restricted (e.g. .git), skip silently
+                        }
                         const targetStat = await stat(entryFullPath);
                         if (targetStat.isDirectory()) {
                             directories.push(entry.name);
@@ -527,6 +551,13 @@ export class FileSystemService {
                     message: `Cannot delete: ${path} is not a file`
                 };
             }
+            if (!this.pathFilter.isAllowedNote(path)) {
+                return {
+                    success: false,
+                    path: path,
+                    message: `Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`
+                };
+            }
             if (trashMode === 'local') {
                 const trashDir = join(this.vaultPath, '.trash');
                 const trashPath = join(trashDir, path);
@@ -614,6 +645,17 @@ export class FileSystemService {
         }
         const oldFullPath = this.resolvePath(oldPath);
         const newFullPath = this.resolvePath(newPath);
+        // Directories fall through to the directory errors below.
+        for (const [path, fullPath] of [[oldPath, oldFullPath], [newPath, newFullPath]]) {
+            if (!this.pathFilter.isAllowedNote(path) && !(await this.isExistingDirectory(fullPath))) {
+                return {
+                    success: false,
+                    oldPath,
+                    newPath,
+                    message: `Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`
+                };
+            }
+        }
         if (oldFullPath === newFullPath) {
             return {
                 success: false,
@@ -842,7 +884,7 @@ export class FileSystemService {
         }
         const results = await Promise.allSettled(paths.map(async (rawPath) => {
             const path = this.normalizePath(rawPath);
-            if (!this.pathFilter.isAllowed(path)) {
+            if (!this.pathFilter.isAllowedNote(path)) {
                 throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
             }
             const note = await this.readNote(path);
@@ -876,7 +918,7 @@ export class FileSystemService {
     async updateFrontmatter(params) {
         const { frontmatter, merge = true } = params;
         const path = this.normalizePath(params.path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
         return this.withPathLock(path, async (fullPath) => {
@@ -897,7 +939,7 @@ export class FileSystemService {
     async getNotesInfo(paths) {
         const results = await Promise.allSettled(paths.map(async (rawPath) => {
             const path = this.normalizePath(rawPath);
-            if (!this.pathFilter.isAllowed(path)) {
+            if (!this.pathFilter.isAllowedNote(path)) {
                 throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
             }
             const fullPath = this.resolvePath(path);
@@ -933,7 +975,7 @@ export class FileSystemService {
     async manageTags(params) {
         const { operation, tags = [] } = params;
         const path = this.normalizePath(params.path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             return {
                 path,
                 operation,
@@ -1081,7 +1123,7 @@ export class FileSystemService {
     }
     async getNoteOutline(path) {
         path = this.normalizePath(path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
         const fullPath = this.resolvePath(path);
@@ -1159,7 +1201,7 @@ export class FileSystemService {
     }
     async readNoteLines(params) {
         const path = this.normalizePath(params.path);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
             throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
         const fullPath = this.resolvePath(path);
@@ -1191,7 +1233,7 @@ export class FileSystemService {
                     await scanDirectory(fullEntryPath, entryRelativePath);
                 }
                 else if (entry.isFile()) {
-                    if (!this.pathFilter.isAllowed(entryRelativePath)) {
+                    if (!this.pathFilter.isAllowedNote(entryRelativePath)) {
                         continue;
                     }
                     totalNotes++;
@@ -1236,7 +1278,7 @@ export class FileSystemService {
                         continue;
                     await scanDirectory(fullEntryPath, entryRelativePath);
                 }
-                else if (entry.isFile() && this.pathFilter.isAllowed(entryRelativePath)) {
+                else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
                     try {
                         const content = await readFile(fullEntryPath, 'utf-8');
                         const parsed = this.frontmatterHandler.parse(content);

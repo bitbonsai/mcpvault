@@ -85,6 +85,20 @@ export class PathFilter {
         }
         return true;
     }
+    /**
+     * Note tools act on files only, so the last path segment must carry an
+     * allowed note extension. isAllowed() lets extensionless names through
+     * because they may be folders ("LICENSE", "Makefile" would slip by).
+     */
+    isAllowedNote(path) {
+        if (!this.isAllowed(path))
+            return false;
+        if (this.allowedExtensions.length === 0)
+            return true;
+        const normalizedPath = path.replace(/\\/g, '/');
+        const lastSegment = (normalizedPath.split('/').pop() ?? '').toLowerCase();
+        return this.allowedExtensions.some(ext => lastSegment.endsWith(ext.toLowerCase()));
+    }
     isAllowedForListing(path) {
         if (typeof path !== "string") {
             throw new Error("path is required and must be a string");

@@ -437,4 +437,28 @@ describe("PathFilter", () => {
       expect(filter.isAllowed("obsidian-plugins/guide.md")).toBe(true);
     });
   });
+
+  describe("isAllowedNote", () => {
+    const filter = new PathFilter();
+
+    test("rejects extensionless files", () => {
+      expect(filter.isAllowedNote("noext")).toBe(false);
+      expect(filter.isAllowedNote("LICENSE")).toBe(false);
+      expect(filter.isAllowedNote("sub/Makefile")).toBe(false);
+      expect(filter.isAllowedNote("folder/")).toBe(false);
+      expect(filter.isAllowedNote("")).toBe(false);
+    });
+
+    test("accepts allowed note extensions, case-insensitively", () => {
+      expect(filter.isAllowedNote("note.md")).toBe(true);
+      expect(filter.isAllowedNote("1. Project/Note.MD")).toBe(true);
+      expect(filter.isAllowedNote("board.canvas")).toBe(true);
+    });
+
+    test("keeps the deny-list and isAllowed unchanged", () => {
+      expect(filter.isAllowedNote(".git/HEAD.md")).toBe(false);
+      expect(filter.isAllowedNote("script.js")).toBe(false);
+      expect(filter.isAllowed("LICENSE")).toBe(true);
+    });
+  });
 });
