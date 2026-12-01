@@ -144,6 +144,9 @@ export class PathFilter {
     // like an allowed note extension (for example, `.secrets.md`).
     for (const segment of canonicalPath.split('/')) {
       if (
+        // A colon names an NTFS stream ("node_modules::$INDEX_ALLOCATION"
+        // opens node_modules) and is never valid in an Obsidian note name.
+        segment.includes(':') ||
         segment.startsWith('.') ||
         PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase())
       ) {

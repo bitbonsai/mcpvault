@@ -2567,7 +2567,9 @@ describe("drive-qualified and cross-drive paths stay inside the vault", () => {
   test.each(["C:/outside/escape.md", "D:/outside/escape.md", "c:\\outside\\escape.md"])(
     "every note tool rejects %s",
     async (p) => {
-      const msg = /Path traversal not allowed/;
+      // Drive paths fail either the colon rule in PathFilter or the
+      // traversal check in resolvePath, depending on which runs first.
+      const msg = /Path traversal not allowed|Access denied/;
       await expect(fileSystem.writeNote({ path: p, content: "x", mode: "overwrite" })).rejects.toThrow(msg);
       await expect(fileSystem.writeNote({ path: p, content: "x", mode: "append" })).rejects.toThrow(msg);
       await expect(fileSystem.readNote(p)).rejects.toThrow(msg);
