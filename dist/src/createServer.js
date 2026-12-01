@@ -184,7 +184,7 @@ export function createServer(vaultPath, options = {}) {
             },
             {
                 name: "get_notes_info",
-                description: "Get metadata for notes without reading full content",
+                description: "Get metadata for notes without reading full content. Returns one entry per requested path; a path that is missing or access-denied comes back as { path, error }",
                 inputSchema: {
                     type: "object",
                     properties: {

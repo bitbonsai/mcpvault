@@ -98,7 +98,7 @@ Metadata-only. Returns total notes, folders, vault size, and recently modified f
 
 ## get_notes_info
 
-Metadata-only alternative to reading notes. Returns `path`, `size` (bytes), `modified` (ms timestamp), `hasFrontmatter` (heuristic: checks if file starts with `---\n`), and `obsidianUri`. Failed reads are silently omitted from results.
+Metadata-only alternative to reading notes. Returns `path`, `size` (bytes), `modified` (ms timestamp), `hasFrontmatter` (heuristic: checks if file starts with `---\n`), and `obsidianUri`. A missing or access-denied path returns `{ path, error }` in its place, so the result has one entry per requested path.
 
 ## list_directory
 

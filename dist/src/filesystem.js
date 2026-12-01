@@ -984,10 +984,13 @@ export class FileSystemService {
                 obsidianUri: generateObsidianUri(this.vaultPath, path)
             };
         }));
-        // Return only successful results, filter out failed ones
-        return results
-            .filter((result) => result.status === 'fulfilled')
-            .map(result => result.value);
+        // Keep request order; failed paths become { path, error } entries
+        return results.map((result, index) => result.status === 'fulfilled'
+            ? result.value
+            : {
+                path: paths[index] || '',
+                error: result.reason instanceof Error ? result.reason.message : 'Unknown error'
+            });
     }
     async manageTags(params) {
         const { operation, tags = [] } = params;

@@ -1690,6 +1690,33 @@ describe("in-vault symlink into a restricted directory", () => {
   });
 });
 
+describe("getNotesInfo reports failed paths (#290)", () => {
+  test("missing path returns a File not found entry", async () => {
+    expect(await fileSystem.getNotesInfo(["does-not-exist.md"])).toEqual([
+      { path: "does-not-exist.md", error: "File not found: does-not-exist.md" },
+    ]);
+  });
+
+  test("denied path returns an Access denied entry", async () => {
+    await mkdir(join(testVaultPath, "wip/.hidden"), { recursive: true });
+    await writeFile(join(testVaultPath, "wip/.hidden/note.md"), "secret");
+    const info = await fileSystem.getNotesInfo(["wip/.hidden/note.md"]);
+    expect(info).toEqual([
+      { path: "wip/.hidden/note.md", error: expect.stringMatching(/^Access denied/) },
+    ]);
+  });
+
+  test("mixed batch keeps request order and success fields unchanged", async () => {
+    await writeFile(join(testVaultPath, "exists.md"), "---\ntitle: x\n---\nbody");
+    const info = await fileSystem.getNotesInfo(["exists.md", "does-not-exist.md", "wip/.hidden/note.md"]);
+    expect(info).toHaveLength(3);
+    expect(Object.keys(info[0]!).sort()).toEqual(["hasFrontmatter", "modified", "obsidianUri", "path", "size"]);
+    expect(info[0]).toMatchObject({ path: "exists.md", hasFrontmatter: true });
+    expect(info[1]).toEqual({ path: "does-not-exist.md", error: "File not found: does-not-exist.md" });
+    expect(info[2]).toEqual({ path: "wip/.hidden/note.md", error: expect.stringMatching(/^Access denied/) });
+  });
+});
+
 describe("extensionless files are not notes", () => {
   beforeEach(async () => {
     await writeFile(join(testVaultPath, "LICENSE"), "license text");
@@ -1702,7 +1729,9 @@ describe("extensionless files are not notes", () => {
     await expect(fileSystem.getNoteOutline("Makefile")).rejects.toThrow(/Access denied/);
     const batch = await fileSystem.readMultipleNotes({ paths: ["LICENSE"] });
     expect(batch.successful).toEqual([]);
-    expect(await fileSystem.getNotesInfo(["LICENSE"])).toEqual([]);
+    expect(await fileSystem.getNotesInfo(["LICENSE"])).toEqual([
+      { path: "LICENSE", error: expect.stringMatching(/Access denied/) },
+    ]);
   });
 
   test("write_note, patch_note, update_frontmatter and manage_tags reject them", async () => {

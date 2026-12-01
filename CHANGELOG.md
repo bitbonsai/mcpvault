@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+
 - Untouched flow-style lists in frontmatter, such as `tags: [a, b]`, are no longer rewritten as `tags: [ a, b ]` by `write_note` append or prepend or by `update_frontmatter`. Appending or prepending without frontmatter changes leaves the frontmatter as it was ([#288](https://github.com/bitbonsai/mcpvault/issues/288), thanks [@bayamo](https://github.com/bayamo))
+- `get_notes_info` now returns a `{ path, error }` entry for each missing or access-denied path instead of dropping it, so callers can tell a failed path from one they never asked for. Entries for notes that exist are unchanged ([#290](https://github.com/bitbonsai/mcpvault/issues/290), thanks [@bayamo](https://github.com/bayamo))
 
 ## [0.18.7] - 2026-12-01
 
