@@ -14,8 +14,10 @@
 export function generateObsidianUri(vaultPath: string, notePath: string): string {
   // Forward slashes throughout, and no trailing separator on the vault root,
   // so "/", "Z:\\" and "C:\\vault" all join cleanly.
-  const root = vaultPath.replace(/\\/g, '/').replace(/\/+$/, '');
-  const cleanPath = notePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  let root = vaultPath.replace(/\\/g, '/');
+  while (root.endsWith('/')) root = root.slice(0, -1);
+  let cleanPath = notePath.replace(/\\/g, '/');
+  while (cleanPath.startsWith('/')) cleanPath = cleanPath.slice(1);
 
   // Obsidian resolves the note without its .md extension.
   const absolutePath = `${root}/${cleanPath}`.replace(/\.md$/, '');

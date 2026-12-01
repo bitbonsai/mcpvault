@@ -161,6 +161,33 @@ test("default exclusions hide discovery results without blocking direct reads", 
   }
 });
 
+test("list_all_tags supports limit and minCount and rejects invalid values (#291)", async () => {
+  const { server, client } = await connectClient();
+  try {
+    await writeFile(join(testVaultPath, "a.md"), "# A\n#alpha #beta #gamma");
+    await writeFile(join(testVaultPath, "b.md"), "# B\n#alpha #beta");
+
+    const full = await client.callTool({ name: "list_all_tags", arguments: {} });
+    expect(JSON.parse((full.content as any)[0].text)).toEqual([
+      { tag: "alpha", count: 2 },
+      { tag: "beta", count: 2 },
+      { tag: "gamma", count: 1 }
+    ]);
+
+    const trimmed = await client.callTool({ name: "list_all_tags", arguments: { minCount: 2, limit: 1 } });
+    expect(JSON.parse((trimmed.content as any)[0].text)).toEqual([{ tag: "alpha", count: 2 }]);
+
+    for (const [key, value] of [["limit", 0], ["limit", 1.5], ["minCount", -1], ["minCount", "2"]] as const) {
+      const bad = await client.callTool({ name: "list_all_tags", arguments: { [key]: value } });
+      expect(bad.isError).toBe(true);
+      expect((bad.content as any)[0].text).toContain(`${key} must be a positive integer`);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("wiki_link returns isError on invalid syntax (backslash in parsed)", async () => {
   const { server, client } = await connectClient();
   try {

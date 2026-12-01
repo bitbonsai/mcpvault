@@ -959,6 +959,29 @@ Get high-level vault statistics without reading note contents.
 }
 ```
 
+### `list_all_tags`
+
+List every tag in the vault with its count, from frontmatter `tags` and inline `#hashtags`, sorted by count. Both parameters are optional. `minCount` drops tags used fewer times than the given number. `limit` keeps only the first N tags after that. Each must be a positive integer. Leave both out to get every tag.
+
+**Request:**
+
+```json
+{
+  "name": "list_all_tags",
+  "arguments": {
+    "minCount": 2,
+    "limit": 20,
+    "prettyPrint": false
+  }
+}
+```
+
+**Response:**
+
+```json
+[{"tag": "project", "count": 12}, {"tag": "status/active", "count": 5}]
+```
+
 ## Security boundaries
 
 MCPVault applies these checks before file operations:

@@ -1410,7 +1410,7 @@ export class FileSystemService {
     };
   }
 
-  async listAllTags(): Promise<Array<{ tag: string; count: number }>> {
+  async listAllTags(options: { limit?: number | undefined; minCount?: number | undefined } = {}): Promise<Array<{ tag: string; count: number }>> {
     const tagCounts = new Map<string, number>();
 
     const inlineTagRegex = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
@@ -1456,8 +1456,11 @@ export class FileSystemService {
 
     await scanDirectory(this.vaultPath);
 
-    return Array.from(tagCounts.entries())
+    const { limit, minCount } = options;
+    const tags = Array.from(tagCounts.entries())
       .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .filter((t) => minCount === undefined || t.count >= minCount);
+    return limit === undefined ? tags : tags.slice(0, limit);
   }
 }
