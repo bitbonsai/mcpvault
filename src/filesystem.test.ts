@@ -2471,6 +2471,26 @@ test("listAllTags skips system directories", async () => {
   expect(tags[0]?.tag).toBe("visible");
 });
 
+test("listAllTags applies minCount before limit (#291)", async () => {
+  await writeFile(join(testVaultPath, "note1.md"), "# A\n#alpha #beta #gamma #delta");
+  await writeFile(join(testVaultPath, "note2.md"), "# B\n#alpha #beta #gamma");
+  await writeFile(join(testVaultPath, "note3.md"), "# C\n#alpha");
+
+  const all = await fileSystem.listAllTags();
+  expect(await fileSystem.listAllTags({})).toEqual(all);
+  expect(await fileSystem.listAllTags({ limit: 2 })).toEqual(all.slice(0, 2));
+  expect(await fileSystem.listAllTags({ minCount: 2 })).toEqual([
+    { tag: "alpha", count: 3 },
+    { tag: "beta", count: 2 },
+    { tag: "gamma", count: 2 }
+  ]);
+  expect(await fileSystem.listAllTags({ minCount: 2, limit: 2 })).toEqual([
+    { tag: "alpha", count: 3 },
+    { tag: "beta", count: 2 }
+  ]);
+  expect(await fileSystem.listAllTags({ minCount: 4 })).toEqual([]);
+});
+
 describe("classifyWriteError (#109)", () => {
   const mk = (code?: string, message = "boom") => {
     const e = new Error(message) as NodeJS.ErrnoException;

@@ -72,7 +72,10 @@ export declare class FileSystemService {
     getNoteOutline(path: string): Promise<NoteHeading[]>;
     readNoteLines(params: ReadNoteLinesParams): Promise<string>;
     getVaultStats(recentCount?: number): Promise<VaultStats>;
-    listAllTags(): Promise<Array<{
+    listAllTags(options?: {
+        limit?: number | undefined;
+        minCount?: number | undefined;
+    }): Promise<Array<{
         tag: string;
         count: number;
     }>>;

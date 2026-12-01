@@ -34,6 +34,14 @@ function isExcluded(path, excludePaths) {
     const normalizedPath = normalizeSubtree(path);
     return excludePaths.some((excluded) => normalizedPath === excluded || normalizedPath.startsWith(`${excluded}/`));
 }
+function optionalPositiveInteger(value, name) {
+    if (value === undefined || value === null)
+        return undefined;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+        throw new Error(`${name} must be a positive integer`);
+    }
+    return value;
+}
 export function createServer(vaultPath, options = {}) {
     const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), readOnly = false, excludePaths = [], } = options;
     const defaultExcludePaths = mergeExcludePaths([], excludePaths);
@@ -232,10 +240,12 @@ export function createServer(vaultPath, options = {}) {
             },
             {
                 name: "list_all_tags",
-                description: "List all tags across the vault with occurrence counts. Returns both frontmatter tags and inline #hashtags, deduplicated and sorted by frequency. Useful for discovering existing tags before creating or organizing notes.",
+                description: "List all tags across the vault with occurrence counts. Returns both frontmatter tags and inline #hashtags, deduplicated and sorted by frequency. Use limit and minCount to trim large vaults. Useful for discovering existing tags before creating or organizing notes.",
                 inputSchema: {
                     type: "object",
                     properties: {
+                        limit: { type: "integer", minimum: 1, description: "Return only the N most frequent tags (default: all)" },
+                        minCount: { type: "integer", minimum: 1, description: "Drop tags that occur fewer than this many times (default: 1). Applied before limit" },
                         prettyPrint: { type: "boolean", description: "Format JSON response with indentation (default: false)", default: false }
                     }
                 }
@@ -460,7 +470,10 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "list_all_tags": {
-                    const tags = await fileSystem.listAllTags();
+                    const tags = await fileSystem.listAllTags({
+                        limit: optionalPositiveInteger(trimmedArgs.limit, "limit"),
+                        minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount")
+                    });
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
                     return {
                         content: [{ type: "text", text: JSON.stringify(tags, null, indent) }]
