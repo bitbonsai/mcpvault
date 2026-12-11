@@ -217,6 +217,8 @@ describe("security callout", () => {
         expect(content).toContain("https://github.com/bitbonsai/mcpvault/security/advisories/" + id);
       }
       expect(content).toContain("https://github.com/bitbonsai/mcpvault/security/advisories/new");
+      expect(content).toContain("https://github.com/Szastak");
+      expect(content).toContain("@Szastak");
     }
   });
 });

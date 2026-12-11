@@ -14,7 +14,17 @@ const ADVISORIES = [
   { id: "GHSA-2rq3-fph9-7r5q", fixedIn: "0.18.7", summary: <><code>move_file</code> could rename a non-note file to a note, and on Windows, short and stream names could reach restricted folders.</> },
   { id: "GHSA-mh7j-5mh9-pr4f", fixedIn: "0.18.6", summary: <>A symlink inside the vault could reach <code>.git</code> and <code>.obsidian</code>.</> },
   { id: "GHSA-6p6m-m29v-3gc6", fixedIn: "0.18.6", summary: <>Files without a note extension passed the note allowlist.</> },
-  { id: "GHSA-rm42-xq32-mp8x", fixedIn: "0.18.5", summary: <>On Windows, a drive-qualified path could write outside the vault.</> },
+  {
+    id: "GHSA-rm42-xq32-mp8x",
+    fixedIn: "0.18.5",
+    summary: (
+      <>
+        On Windows, a drive-qualified path could write outside the vault (thanks{" "}
+        <a href="https://github.com/Szastak" target="_blank" rel="noopener noreferrer">@Szastak</a>
+        ).
+      </>
+    ),
+  },
 ];
 
 export function SecurityCallout() {

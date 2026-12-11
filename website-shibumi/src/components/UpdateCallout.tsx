@@ -77,7 +77,9 @@ const OLDER_UPDATES: Update[] = [
     date: "November 2026",
     body: (
       <>
-        On Windows, note writes can no longer escape the vault through drive-qualified paths such as <code>C:/outside/note.md</code>.
+        On Windows, note writes can no longer escape the vault through drive-qualified paths such as <code>C:/outside/note.md</code> (thanks{" "}
+        <a href="https://github.com/Szastak" target="_blank" rel="noopener noreferrer">@Szastak</a>
+        ).
       </>
     ),
   },
