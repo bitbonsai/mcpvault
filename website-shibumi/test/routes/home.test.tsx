@@ -63,7 +63,7 @@ describe("GET / (HTML)", () => {
   test("renders SpecPreviewCallout, UpdateCallout, and NewsletterSignup", async () => {
     const body = await (await app.request("/")).text();
     expect(body).toContain('data-component="spec-preview-callout"');
-    expect(body).toContain("MCP v2");
+    expect(body).toContain("over 60% faster");
     expect(body).toContain('data-component="update-callout"');
     expect(body).toContain("Recent updates");
     expect(body).toContain('data-component="newsletter-signup"');
@@ -76,6 +76,8 @@ describe("GET / (HTML)", () => {
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
       expect(content).toContain(`v${packageVersion} (December 2026)`);
+      expect(content).toContain("Over 60% faster vault scans");
+      expect(content).toContain("v0.18.9 (December 2026)");
       expect(content).toContain("takes optional");
       expect(content).toContain("v0.18.8 (December 2026)");
       expect(content).toContain("no longer pad untouched lists");

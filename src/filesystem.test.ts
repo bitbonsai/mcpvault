@@ -2719,3 +2719,102 @@ describe("flow-style frontmatter lists (#288)", () => {
     expect(await read()).toBe("---\ntags: [mcpvault-eval, fixture]\nstatus: x\n---\nBody\n");
   });
 });
+
+describe("data integrity and correctness regressions", () => {
+  test("move_file rejects same-path move even with overwrite=true without deleting source", async () => {
+    await writeFile(join(testVaultPath, "sample.pdf"), "keep-me");
+    const result = await fileSystem.moveFile({
+      oldPath: "sample.pdf",
+      newPath: "sample.pdf",
+      confirmOldPath: "sample.pdf",
+      confirmNewPath: "sample.pdf",
+      overwrite: true
+    });
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Source and target paths are the same");
+    expect(await readFile(join(testVaultPath, "sample.pdf"), "utf-8")).toBe("keep-me");
+  });
+
+  test("concurrent move_file with overwrite=false lets only one succeed and preserves loser", async () => {
+    await writeFile(join(testVaultPath, "a.pdf"), "from-a");
+    await writeFile(join(testVaultPath, "b.pdf"), "from-b");
+    const results = await Promise.all([
+      fileSystem.moveFile({ oldPath: "a.pdf", newPath: "out.pdf", confirmOldPath: "a.pdf", confirmNewPath: "out.pdf", overwrite: false }),
+      fileSystem.moveFile({ oldPath: "b.pdf", newPath: "out.pdf", confirmOldPath: "b.pdf", confirmNewPath: "out.pdf", overwrite: false })
+    ]);
+    expect(results.filter(r => r.success)).toHaveLength(1);
+    const out = await readFile(join(testVaultPath, "out.pdf"), "utf-8");
+    const loser = out === "from-a" ? "b.pdf" : "a.pdf";
+    expect(await readFile(join(testVaultPath, loser), "utf-8")).toBe(out === "from-a" ? "from-b" : "from-a");
+  });
+
+  test.skipIf(process.platform === "win32")("move_note preserves POSIX file permissions", async () => {
+    const src = join(testVaultPath, "private.md");
+    await writeFile(src, "secret", { mode: 0o600 });
+    const result = await fileSystem.moveNote({ oldPath: "private.md", newPath: "renamed.md" });
+    expect(result.success).toBe(true);
+    const { stat } = await import("node:fs/promises");
+    expect((await stat(join(testVaultPath, "renamed.md"))).mode & 0o777).toBe(0o600);
+  });
+
+  test("delete_note rejects invalid trashMode without deleting the file", async () => {
+    await writeFile(join(testVaultPath, "keep.md"), "safe");
+    const result = await fileSystem.deleteNote({
+      path: "keep.md",
+      confirmPath: "keep.md",
+      trashMode: "vault" as any
+    });
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("Invalid trashMode");
+    expect(await readFile(join(testVaultPath, "keep.md"), "utf-8")).toBe("safe");
+  });
+
+  test("delete_note local trash collision preserves non-.md note extensions", async () => {
+    await writeFile(join(testVaultPath, "note.txt"), "v1");
+    expect((await fileSystem.deleteNote({ path: "note.txt", confirmPath: "note.txt", trashMode: "local" })).success).toBe(true);
+    await writeFile(join(testVaultPath, "note.txt"), "v2");
+    expect((await fileSystem.deleteNote({ path: "note.txt", confirmPath: "note.txt", trashMode: "local" })).success).toBe(true);
+    const trashed = await readdir(join(testVaultPath, ".trash"));
+    expect(trashed.every(name => name.endsWith(".txt"))).toBe(true);
+    expect(trashed).toHaveLength(2);
+  });
+
+  test("manage_tags add/remove only mutates frontmatter and leaves inline tags alone (#275)", async () => {
+    await writeFile(join(testVaultPath, "tags.md"), "---\ntags: coffee\n---\nSome #work/project and #home.");
+    const added = await fileSystem.manageTags({ path: "tags.md", operation: "add", tags: ["new"] });
+    expect(added.success).toBe(true);
+    expect(added.tags).toEqual(["coffee", "new"]);
+    const raw = await readFile(join(testVaultPath, "tags.md"), "utf-8");
+    expect(raw).not.toContain("- work");
+    expect(raw).not.toContain("- home");
+    expect(raw).toContain("Some #work/project and #home.");
+
+    const listed = await fileSystem.manageTags({ path: "tags.md", operation: "list" });
+    expect(listed.tags).toEqual(expect.arrayContaining(["coffee", "new", "work/project", "home"]));
+
+    const all = await fileSystem.listAllTags();
+    expect(all.map(t => t.tag)).toEqual(expect.arrayContaining(["coffee", "new", "work/project", "home"]));
+  });
+
+  test("write_note append/prepend without frontmatter preserves empty/JSON/BOM headers byte-for-byte", async () => {
+    for (const [name, initial] of [
+      ["empty.md", "---\n---\nhello\n"],
+      ["json.md", "---json\n{\"a\":1}\n---\nhello\n"],
+      ["bom.md", "\ufeff---\na: 1\n---\nhello\n"],
+    ] as const) {
+      await writeFile(join(testVaultPath, name), initial);
+      await fileSystem.writeNote({ path: name, mode: "append", content: "more" });
+      expect(await readFile(join(testVaultPath, name), "utf-8")).toBe(initial + "more");
+    }
+    await writeFile(join(testVaultPath, "pre-bom.md"), "\ufeff---\na: 1\n---\nhello\n");
+    await fileSystem.writeNote({ path: "pre-bom.md", mode: "prepend", content: "top\n" });
+    expect(await readFile(join(testVaultPath, "pre-bom.md"), "utf-8")).toBe("\ufeff---\na: 1\n---\ntop\nhello\n");
+  });
+
+  test("findPathForWikiLink resolves notes inside dotted folders", async () => {
+    await mkdir(join(testVaultPath, "2026.12"), { recursive: true });
+    await writeFile(join(testVaultPath, "2026.12/Diary.md"), "# Diary");
+    expect(await fileSystem.findPathForWikiLink("2026.12/Diary")).toEqual(["2026.12/Diary.md"]);
+    expect(await fileSystem.findPathForWikiLink("Diary")).toEqual(["2026.12/Diary.md"]);
+  });
+});

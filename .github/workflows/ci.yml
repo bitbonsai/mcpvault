@@ -30,11 +30,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build
+        run: npm run build
+
+      - name: Verify committed dist is up to date
+        run: git diff --exit-code -- dist/
+
       - name: Run tests
         run: npm test
 
-      - name: Build
-        run: npm run build
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install website dependencies
+        working-directory: website-shibumi
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck website
+        working-directory: website-shibumi
+        run: bun run typecheck
+
+      - name: Run website tests
+        working-directory: website-shibumi
+        run: bun test
 
   security:
     name: Security audit

@@ -19,19 +19,10 @@ export class PathFilter {
   private allowedExtensions: string[];
 
   constructor(config?: Partial<PathFilterConfig>) {
-    this.ignoredPatterns = [
-      '.obsidian',
-      '.obsidian/**',
-      '.git',
-      '.git/**',
-      '.trash',
-      '.trash/**',
-      'node_modules',
-      'node_modules/**',
-      '.DS_Store',
-      'Thumbs.db',
-      ...config?.ignoredPatterns || []
-    ];
+    // ponytail: default restricted paths (.obsidian, .git, .trash, node_modules,
+    // .DS_Store, Thumbs.db) are enforced in isIgnoredPath() via segment checks;
+    // duplicating them as regex globs cost ~10x per path check.
+    this.ignoredPatterns = config?.ignoredPatterns ? [...config.ignoredPatterns] : [];
 
     this.allowedExtensions = [
       '.md',

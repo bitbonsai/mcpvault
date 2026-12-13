@@ -3,16 +3,17 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createServer } from "./src/createServer.js";
 import { parseCliArgs } from "./src/cli.js";
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join, resolve } from "path";
 
-// Get package.json version
+// Get package.json version (works from repo root via tsx and from dist/server.js)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const packageJson = JSON.parse(
-  readFileSync(join(__dirname, "../package.json"), "utf-8")
-);
+const pkgPath = existsSync(join(__dirname, "package.json"))
+  ? join(__dirname, "package.json")
+  : join(__dirname, "../package.json");
+const packageJson = JSON.parse(readFileSync(pkgPath, "utf-8"));
 const VERSION = packageJson.version;
 
 // Handle --version and --help flags

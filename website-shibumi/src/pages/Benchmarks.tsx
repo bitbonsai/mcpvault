@@ -1,17 +1,13 @@
 /**
- * Benchmarks page. Ported from website/src/pages/benchmarks.astro.
- *
- * Composition: Nav, hero + TL;DR, BenchmarkCharts, prose sections
- * (Why should we move? / HTTP / Method), skeptics FAQ, Footer.
+ * Benchmarks page: stdio performance comparison (v0.18.9 vs current).
  */
 import { BenchmarkCharts } from "../components/BenchmarkCharts";
 import { Footer } from "../components/Footer";
 import { Nav } from "../components/Nav";
 import { Layout } from "../layouts/Layout";
 
-const SPEC_URL = "https://modelcontextprotocol.io/specification/latest";
 const SCRIPTS_URL = "https://github.com/bitbonsai/mcpvault/tree/main/benchmarks";
-const ISSUE_URL = "https://github.com/bitbonsai/mcpvault/issues/49";
+const MCP2_DOC_URL = "https://github.com/bitbonsai/mcpvault/blob/main/docs/mcp-v2-benchmarks.md";
 
 interface FaqItem {
   q: string;
@@ -20,35 +16,26 @@ interface FaqItem {
 
 const FAQ_ITEMS: FaqItem[] = [
   {
-    q: "Sub-millisecond tool calls? That looks made up.",
-    a: "It's stdio on the same machine: no network, and the file is already in the OS cache. The number isolates server processing, the only part the SDK swap could change.",
+    q: "Did you add a cache, database, or file watcher?",
+    a: "No. Every call reads straight from disk. The speedup comes from deleting duplicate regex checks and batching filesystem calls.",
   },
   {
-    q: "Eight cold starts and twenty searches is a tiny sample.",
-    a: "True. It's enough to compare medians of a quiet local process, and it's why we claim a tie, never a speedup. Every p95 is in the table above.",
+    q: "Why did cold start and tools/list stay flat?",
+    a: "Neither scans the vault. Cold start measures Node startup and the MCP handshake. tools/list returns static schemas.",
   },
   {
-    q: "MCP v2 wins some rows. Convenient.",
+    q: "Is this a synthetic vault?",
+    a: "Yes. 2,000 notes across 50 folders plus one 200 KB note, warm in the OS file cache. Numbers vary with vault size and disk speed. Run benchmarks/bench-perf.mjs on your own vault to verify.",
+  },
+  {
+    q: "Where are the MCP v2 compatibility benchmarks?",
     a: (
       <>
-        Noise. Those differences flip between runs. The claim is only that <strong>MCP v2</strong> isn't slower.
-      </>
-    ),
-  },
-  {
-    q: "You benchmarked your own project and concluded it's fine.",
-    a: "The scripts are in the repo and print the exact numbers on this page. Rerun them on your own vault; if you get different results, open an issue.",
-  },
-  {
-    q: "Two protocol versions in one server sounds like per-request overhead.",
-    a: "The version is settled once, when the client connects. Requests never re-check it, which is what the flat per-request numbers show.",
-  },
-  {
-    q: "So nothing at all got slower? Really?",
-    a: (
-      <>
-        One thing: pinning an <strong>MCP v2</strong> client to the new protocol version adds about 110 ms, once, at
-        connect. Only our test harness does that; shipping apps don't pin. Publishing it because you'd find it anyway.
+        Archived in{" "}
+        <a href={MCP2_DOC_URL} target="_blank" rel="noopener noreferrer">
+          docs/mcp-v2-benchmarks.md
+        </a>
+        .
       </>
     ),
   },
@@ -62,8 +49,8 @@ export interface BenchmarksPageProps {
 export function BenchmarksPage({ currentPath, version }: BenchmarksPageProps) {
   return (
     <Layout
-      title="MCP v2 benchmarks"
-      description="MCPVault compatibility benchmarks for current clients and clients using the MCP 2026-07-28 specification."
+      title="Benchmarks"
+      description="Stdio benchmarks comparing MCPVault v0.18.9 with v0.19.0 on a 2,001-note vault."
       canonical="https://mcpvault.org/benchmarks/"
       page="benchmarks"
       pageStylesheet="/styles/benchmarks.css"
@@ -75,22 +62,18 @@ export function BenchmarksPage({ currentPath, version }: BenchmarksPageProps) {
       <main id="main-content" data-component="benchmarks">
         <section class="bench-section bench-hero">
           <div class="bench-container">
-            <h1>MCP v2 compatibility benchmarks</h1>
+            <h1>Performance benchmarks</h1>
             <p>
-              The Model Context Protocol published its{" "}
-              <a href={SPEC_URL} target="_blank" rel="noopener noreferrer">
-                2026-07-28 specification
-              </a>{" "}
-              in July 2026. MCPVault uses the new official SDK, which we call <strong>MCP v2</strong>. One process
-              accepts both protocol generations, so existing client configurations continue to work.
+              Before-and-after stdio benchmarks comparing v0.18.9 with v0.19.0 on a 2,001-note vault. No index, no
+              cache, no daemon.
             </p>
-            <p>We benchmarked the upgrade before shipping it. Three pairings, one real vault (381 notes), everything over stdio.</p>
 
             <aside class="bench-tldr" aria-label="Summary">
               <p class="bench-tldr-label">TL;DR</p>
               <p>
-                Across this test, <strong>MCP v2</strong> connected in about 107 ms and showed no material per-request
-                slowdown for current or new clients.
+                Vault scans are over 60% faster. <code>search_notes</code> dropped from 43.9 to 15.7 ms (2.8×),{" "}
+                <code>list_all_tags</code> from 89.1 to 30.6 ms (2.9×), and <code>get_vault_stats</code> from 46.9 to
+                11.3 ms (4.2×).
               </p>
             </aside>
           </div>
@@ -105,38 +88,29 @@ export function BenchmarksPage({ currentPath, version }: BenchmarksPageProps) {
         <section class="bench-section">
           <div class="bench-container bench-prose">
             <div>
-              <h2>Why MCPVault moved</h2>
+              <h2>What changed</h2>
               <ul>
-                <li>One process accepts clients using either protocol generation.</li>
-                <li>New MCP fixes and security updates land on the 2.x SDK line.</li>
-                <li>The specification supports JSON Schema 2020-12 for more precise tool input definitions.</li>
+                <li>Deleted 10 default regex globs in <code>PathFilter</code> that duplicated segment checks.</li>
+                <li>Pruned restricted, excluded, and out-of-prefix directories before recursing in <code>search_notes</code>.</li>
+                <li>Batched directory reads and <code>stat()</code> calls (32 concurrent) in search, tag scans, and vault stats.</li>
+                <li>Skipped YAML parsing in <code>list_all_tags</code> when a note has no frontmatter header.</li>
+                <li>Read only the first 16 bytes in <code>get_notes_info</code> instead of loading full notes.</li>
               </ul>
-            </div>
-
-            <div>
-              <h2>Stateless HTTP</h2>
-              <p>
-                The 2026-07-28 specification removes per-client server sessions from the HTTP transport. This can
-                simplify running an MCP server behind a load balancer. MCPVault does not expose an HTTP transport
-                today. A separate, opt-in HTTP package is tracked in{" "}
-                <a href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
-                  issue #49
-                </a>
-                {". "}Local stdio will remain the default.
-              </p>
             </div>
 
             <div>
               <h2>Method</h2>
               <p>
-                Each pairing spawns <code>mcpvault &lt;vault&gt; --read-only</code> over stdio. Cold start is the
-                median of 8 full connect cycles, spawn to first response. Per-request numbers are medians on a warm
-                connection after one warmup call (50 iterations per tool, 20 for search_notes). Measured 2026-08-17 on
-                macOS, Node 26, SDK 1.30.0 vs 2.0.0. The scripts live in the repo's{" "}
+                Each build spawns <code>mcpvault &lt;vault&gt; --read-only</code> over stdio against one 2,001-note
+                vault (50 folders, 2,000 notes, one 200 KB note). Measured 2026-12-12 on Linux, Node 26.15.0.
+              </p>
+              <p>
+                Cold start is the median of 8 connect cycles. Per-request numbers are medians on a warm connection after
+                one warmup call (50 runs for fast tools, 30 for stats, 20 for tags and search). Run{" "}
                 <a href={SCRIPTS_URL} target="_blank" rel="noopener noreferrer">
-                  benchmarks folder
-                </a>
-                {", "}so you can rerun them against your own vault.
+                  benchmarks/bench-perf.mjs
+                </a>{" "}
+                on your own vault to reproduce.
               </p>
             </div>
           </div>
@@ -144,8 +118,7 @@ export function BenchmarksPage({ currentPath, version }: BenchmarksPageProps) {
 
         <section class="bench-section bench-faq" aria-label="Frequently asked questions">
           <div class="bench-container">
-            <h2>For the skeptics</h2>
-            <p class="bench-faq-intro">Fair questions a developer should ask about a project benchmarking itself.</p>
+            <h2>Questions</h2>
             <div class="bench-faq-list">
               {FAQ_ITEMS.map((item) => (
                 <details>
