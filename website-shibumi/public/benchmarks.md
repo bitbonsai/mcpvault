@@ -1,62 +1,32 @@
-# MCP v2 compatibility benchmarks
+# Performance benchmarks
 
-MCPVault uses the official 2.0 SDK for the MCP 2026-07-28 specification. One process accepts clients using either protocol generation, so existing configurations continue to work.
+Before-and-after stdio benchmarks comparing v0.18.9 with v0.19.0 on a 2,001-note vault. No index, no cache, no daemon.
 
 ## Results
 
-We tested three pairings against one vault with 381 notes, 84 folders, and 3.2 MB of content. Each server ran read-only over stdio. Measurements were taken on 2026-08-17 using macOS, Node 26, SDK 1.30.0, and SDK 2.0.0.
+Measured 2026-12-12 on Linux, Node 26.15.0, against one vault with 2,000 notes across 50 folders plus one 200 KB note. Both builds ran read-only over stdio.
 
-| metric | Current release | MCP v2 with current clients | MCP v2 with new clients |
+| metric | v0.18.9 (before) | v0.19.0 (after) | Change |
 |---|---|---|---|
-| cold start (n=8) | 107.3 ms | 109.8 ms | 105.8 ms |
-| tools/list (n=50) | 0.15 ms | 0.14 ms | 0.17 ms |
-| get_vault_stats (n=50) | 12.13 ms | 11.4 ms | 11.66 ms |
-| read_note (n=50) | 0.46 ms | 0.43 ms | 0.45 ms |
-| list_directory (n=50) | 0.45 ms | 0.43 ms | 0.46 ms |
-| search_notes (n=20) | 85.53 ms | 84.33 ms | 85.62 ms |
+| cold start (n=8) | 130.9 ms (p95 135.49) | 129.9 ms (p95 138.44) | flat |
+| tools/list (n=50) | 0.36 ms (p95 1.34) | 0.39 ms (p95 1.29) | flat |
+| get_notes_info (n=50) | 0.88 ms (p95 1.06) | 0.43 ms (p95 0.71) | 2.0× faster |
+| get_vault_stats (n=30) | 46.88 ms (p95 49.57) | 11.25 ms (p95 13.73) | 4.2× faster |
+| list_all_tags (n=20) | 89.06 ms (p95 106.42) | 30.64 ms (p95 36.54) | 2.9× faster |
+| search_notes (n=20) | 43.88 ms (p95 46.52) | 15.73 ms (p95 33.23) | 2.8× faster |
 
-All three pairings fell within normal run-to-run variation. This benchmark found no material slowdown after the SDK migration.
+## What changed
 
-## Why MCPVault moved
-
-- One process accepts clients using either protocol generation.
-- New MCP fixes and security updates land on the 2.x SDK line.
-- The specification supports JSON Schema 2020-12 for more precise tool input definitions.
-
-## Stateless HTTP
-
-The 2026-07-28 specification removes per-client server sessions from the HTTP transport. This can simplify running an MCP server behind a load balancer.
-
-MCPVault does not expose an HTTP transport today. [Issue #49](https://github.com/bitbonsai/mcpvault/issues/49) tracks a separate, opt-in HTTP package. Local stdio will remain the default.
-
-## Questions about the results
-
-### Why are some calls below one millisecond?
-
-The server and client run on the same machine over stdio, with files already in the operating system cache. These numbers isolate server processing and do not include model or network latency.
-
-### Are the samples large enough?
-
-Eight cold starts and twenty searches are small samples. They are enough to compare medians on this machine, but they do not establish performance for every vault or computer.
-
-### Why does MCP v2 win some rows?
-
-The differences change between runs. We treat them as measurement noise and make no speedup claim.
-
-### How can I verify the results?
-
-The scripts print the values used on this page. Run them against your vault and open an issue if the results differ.
-
-### Does dual-protocol support add work to every request?
-
-Protocol selection happens once when the client connects. Requests do not repeat that check.
-
-### Did anything get slower?
-
-Pinning an MCP v2 client to the new protocol adds about 110 ms once during connection. Shipping clients do not currently pin the protocol this way; the benchmark harness does.
+- Deleted 10 default regex globs in `PathFilter` that duplicated segment checks.
+- Pruned restricted, excluded, and out-of-prefix directories before recursing in `search_notes`.
+- Batched directory reads and `stat()` calls (32 concurrent) in search, tag scans, and vault stats.
+- Skipped YAML parsing in `list_all_tags` when a note has no frontmatter header.
+- Read only the first 16 bytes in `get_notes_info` instead of loading full notes.
 
 ## Method
 
-Each pairing spawns `mcpvault <vault> --read-only` over stdio. Cold start is the median of eight full connect cycles. Per-request values are medians from a warm connection after one warmup call, using 50 iterations per tool and 20 for `search_notes`.
+Each build spawns `mcpvault <vault> --read-only` over stdio. Cold start is the median of 8 connect cycles. Per-request numbers are medians on a warm connection after one warmup call (50 runs for fast tools, 30 for stats, 20 for tags and search).
 
-Run the scripts from the repository's [`benchmarks/`](https://github.com/bitbonsai/mcpvault/tree/main/benchmarks) directory.
+Run [`benchmarks/bench-perf.mjs`](https://github.com/bitbonsai/mcpvault/blob/main/benchmarks/bench-perf.mjs) on your own vault to reproduce.
+
+The MCP v2 compatibility benchmarks are archived in [`docs/mcp-v2-benchmarks.md`](https://github.com/bitbonsai/mcpvault/blob/main/docs/mcp-v2-benchmarks.md).

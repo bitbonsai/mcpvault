@@ -23,7 +23,7 @@ npm run publish:beta    # Explicit beta publish
 # Production: follow RELEASING.md and create a GitHub Release
 
 # Website
-npm run website         # Start Astro dev server with Bun (http://localhost:4321)
+npm run website         # Start Bun + Hono dev server (website-shibumi/)
 
 # MCP Inspector
 npx @modelcontextprotocol/inspector npm start /path/to/vault
@@ -48,13 +48,13 @@ website-shibumi/       # Bun + Hono + TSX website serving mcpvault.org (separate
 
 ### Core Components
 
-**server.ts** — Entry point. Registers 18 MCP tools, handles CLI args (--help, --version, --read-only, vault path), initializes services, routes tool calls. Read-only mode hides mutating tools and rejects direct mutation calls. Auto-trims whitespace from all path arguments. Exits on stdin EOF / SIGTERM / SIGINT (graceful `server.close()`), otherwise hosts orphan the process (#159).
+**server.ts / src/createServer.ts** — Entry point (`server.ts`) parses CLI args (`--help`, `--version`, `--read-only`, `--exclude`, vault path) and manages stdio shutdown (stdin EOF / SIGTERM / SIGINT, #159). `src/createServer.ts` registers 18 MCP tools, initializes services, and routes tool calls. Read-only mode hides mutating tools and rejects direct mutation calls. Auto-trims whitespace from all path arguments.
 
 **FileSystemService** (`src/filesystem.ts`): Orchestrates file ops with security. Path resolution validates the nearest existing ancestor for new paths and rejects dangling symlinks. Implements: read, write, patch, delete, move, list, batch read, outline and line-range reads, frontmatter update, tag management, vault stats. Uses native `fs/promises`. In-place note mutations queue by canonical target within one service instance, then write a hidden sibling, sync it, and rename it over the target. Existing symlinks and POSIX file modes are preserved. Move/delete paths keep their separate symlink behavior; locks do not coordinate other processes.
 
 **FrontmatterHandler** (`src/frontmatter.ts`) — Parses/stringifies YAML frontmatter via `gray-matter`. Validates structure (blocks functions, symbols, invalid types). Preserves original content.
 
-**PathFilter** (`src/pathfilter.ts`) — Blocks `.obsidian/`, `.git/`, `node_modules/`, system files, dot files. Note tools allow `.md`, `.markdown`, `.txt`; directory listings may include other file types by filename. Checks path components independently.
+**PathFilter** (`src/pathfilter.ts`) — Blocks `.obsidian/`, `.git/`, `.trash/`, `node_modules/`, system files, dot files. Note tools allow `.md`, `.markdown`, `.txt`, `.base`, `.canvas`; directory listings may include other file types by filename. Checks path components independently.
 
 **SearchService** (`src/search.ts`) — Content and frontmatter search with multi-word matching and BM25 relevance reranking. Returns token-optimized results with minified field names: `{p, t, ex, mc, ln, uri}`. Max 20 results.
 

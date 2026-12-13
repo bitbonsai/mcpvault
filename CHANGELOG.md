@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-12
+
+### Changed
+
+- Over 60% faster vault scans with no index or background process: `search_notes` is 2.8× faster, `list_all_tags` is 2.9× faster, `get_vault_stats` is 4.2× faster, and `get_notes_info` is 2.0× faster (reads only the first 16 bytes instead of full notes).
+- Removed 10 redundant default regex globs in `PathFilter` (already enforced by segment checks) and pruned restricted/excluded/out-of-prefix directories before recursing in `search_notes`.
+- Updated MCP SDK packages to 2.5.0 and refreshed website Hono/Zod dependencies.
+
+### Fixed
+
+- `move_file` now rejects same-path moves without deleting the source, no longer unlinks the destination before replacing on `overwrite: true`, and uses atomic exclusive moves (`link` + `unlink` with `COPYFILE_EXCL` fallback) when `overwrite: false`.
+- `move_note` now preserves POSIX file permissions.
+- Destructive tool arguments (`trashMode`, `mode`, `operation`, and boolean flags like `overwrite`, `replaceAll`, `merge`) are validated at runtime so invalid values never fall through to deletion or overwrite.
+- `delete_note` local trash verifies containment inside `.trash` and preserves non-`.md` note extensions on collision.
+- `search_notes` now returns physical 1-indexed line numbers matching `read_note_lines` and handles CRLF frontmatter delimiters.
+- `manage_tags` `add`/`remove` now mutate only frontmatter tags instead of copying inline `#tags` into YAML; `list_all_tags` now reads scalar YAML tags and shares inline tag extraction ([#275](https://github.com/bitbonsai/mcpvault/issues/275)).
+- `write_note` append/prepend without frontmatter changes now preserve empty YAML blocks, `---json` headers, and UTF-8 BOMs byte-for-byte.
+- `wiki_link` now resolves notes inside dotted folders (such as `2026.12/Diary.md`).
+- `list_directory` now enforces `--exclude` consistently for absolute vault paths.
+- Fixed `npm start` (`server.ts` package lookup), `npm run website`, and removed redundant `prepack` install.
+
 ## [0.18.9] - 2026-12-01
 
 ### Added

@@ -1,6 +1,6 @@
-import { join, resolve, relative, dirname, isAbsolute, sep } from 'path';
+import { join, resolve, relative, dirname, extname, isAbsolute, sep } from 'path';
 import { homedir } from 'os';
-import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile } from 'node:fs/promises';
+import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, realpathSync } from 'node:fs';
 import trash from 'trash';
@@ -59,6 +59,29 @@ function stripAtxClosingSequence(text) {
         return '';
     }
     return text;
+}
+const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
+const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
+const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
+const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+function extractFrontmatterTags(frontmatter) {
+    const raw = frontmatter?.tags;
+    if (Array.isArray(raw)) {
+        return raw.filter((t) => typeof t === 'string' && t.trim() !== '').map(t => t.trim());
+    }
+    if (typeof raw === 'string' && raw.trim() !== '') {
+        return [raw.trim()];
+    }
+    return [];
+}
+function extractInlineTags(content) {
+    const tags = [];
+    INLINE_TAG_REGEX.lastIndex = 0;
+    let match;
+    while ((match = INLINE_TAG_REGEX.exec(content)) !== null) {
+        tags.push(match[1]);
+    }
+    return tags;
 }
 export class FileSystemService {
     vaultPath;
@@ -292,6 +315,9 @@ export class FileSystemService {
     async writeNote(params) {
         const { content, frontmatter, mode = 'overwrite' } = params;
         const path = this.normalizePath(params.path);
+        if (!VALID_WRITE_MODES.has(mode)) {
+            throw new Error(`Invalid write mode: ${String(mode)}. Must be 'overwrite', 'append', or 'prepend'.`);
+        }
         if (!this.pathFilter.isAllowedNote(path)) {
             throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
@@ -318,10 +344,10 @@ export class FileSystemService {
                         : content;
                 }
                 else {
-                    // For append/prepend, we need to read existing content
-                    let existingNote;
+                    // For append/prepend, read existing raw bytes so untouched frontmatter/BOM stays intact
+                    let existingRaw;
                     try {
-                        existingNote = this.frontmatterHandler.parse(await readFile(fullPath, 'utf-8'));
+                        existingRaw = await readFile(fullPath, 'utf-8');
                     }
                     catch (error) {
                         if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT')
@@ -331,20 +357,32 @@ export class FileSystemService {
                             ? this.frontmatterHandler.stringify(frontmatter, content)
                             : content;
                     }
-                    if (existingNote) {
-                        // Merge frontmatter if provided
-                        const mergedFrontmatter = frontmatter
-                            ? { ...existingNote.frontmatter, ...frontmatter }
-                            : existingNote.frontmatter;
-                        const mergedContent = mode === 'append'
-                            ? existingNote.content + content
-                            : content + existingNote.content;
-                        if (existingNote.matter && existingNote.matter.trim() !== '') {
-                            // Preserve raw formatting for unmodified fields by only applying explicit updates
-                            finalContent = this.frontmatterHandler.preserveStringify(existingNote.matter, frontmatter || {}, mergedContent);
+                    if (existingRaw !== undefined) {
+                        if (!frontmatter && mode === 'append') {
+                            finalContent = existingRaw + content;
                         }
                         else {
-                            finalContent = this.frontmatterHandler.stringify(mergedFrontmatter, mergedContent);
+                            const existingNote = this.frontmatterHandler.parse(existingRaw);
+                            if (!frontmatter && mode === 'prepend' && existingRaw.endsWith(existingNote.content)) {
+                                const header = existingRaw.slice(0, existingRaw.length - existingNote.content.length);
+                                finalContent = header + content + existingNote.content;
+                            }
+                            else {
+                                // Merge frontmatter if provided
+                                const mergedFrontmatter = frontmatter
+                                    ? { ...existingNote.frontmatter, ...frontmatter }
+                                    : existingNote.frontmatter;
+                                const mergedContent = mode === 'append'
+                                    ? existingNote.content + content
+                                    : content + existingNote.content;
+                                if (existingNote.matter && existingNote.matter.trim() !== '') {
+                                    // Preserve raw formatting for unmodified fields by only applying explicit updates
+                                    finalContent = this.frontmatterHandler.preserveStringify(existingNote.matter, frontmatter || {}, mergedContent);
+                                }
+                                else {
+                                    finalContent = this.frontmatterHandler.stringify(mergedFrontmatter, mergedContent);
+                                }
+                            }
                         }
                     }
                 }
@@ -532,6 +570,13 @@ export class FileSystemService {
         const { trashMode = 'none' } = params;
         const path = this.normalizePath(params.path);
         const confirmPath = this.normalizePath(params.confirmPath);
+        if (!VALID_TRASH_MODES.has(trashMode)) {
+            return {
+                success: false,
+                path,
+                message: `Invalid trashMode: ${String(trashMode)}. Must be 'none', 'local', or 'system'.`
+            };
+        }
         // Confirmation check - paths must match exactly
         if (path !== confirmPath) {
             return {
@@ -567,18 +612,24 @@ export class FileSystemService {
             }
             if (trashMode === 'local') {
                 const trashDir = join(this.vaultPath, '.trash');
-                const trashPath = join(trashDir, path);
+                const trashPath = resolve(trashDir, path);
+                if (!isInsideVault(trashDir, trashPath)) {
+                    return {
+                        success: false,
+                        path: path,
+                        message: `Access denied: ${path}. Trash destination must stay within .trash.`
+                    };
+                }
                 // Ensure trash directory exists
                 await mkdir(dirname(trashPath), { recursive: true });
-                // Handle collisions by appending a timestamp
+                // Handle collisions by appending a timestamp while preserving any note extension
                 let finalTrashPath = trashPath;
                 try {
                     await access(finalTrashPath, constants.F_OK);
                     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-                    const ext = path.endsWith('.md') ? '.md' : '';
+                    const ext = extname(path);
                     const base = ext ? path.slice(0, -ext.length) : path;
-                    const collidedPath = `${base}-${timestamp}${ext}`;
-                    finalTrashPath = join(trashDir, collidedPath);
+                    finalTrashPath = resolve(trashDir, `${base}-${timestamp}${ext}`);
                 }
                 catch {
                     // File does not exist in trash, no collision
@@ -690,6 +741,13 @@ export class FileSystemService {
             message: `Source file not found: ${oldPath}. Use list_directory to see available files.`
         };
         try {
+            let sourceMode;
+            try {
+                sourceMode = (await stat(oldFullPath)).mode & 0o777;
+            }
+            catch {
+                // Handled by readFile below
+            }
             let content;
             try {
                 content = await readFile(oldFullPath, 'utf-8');
@@ -741,6 +799,14 @@ export class FileSystemService {
                     }
                 }
                 throw error;
+            }
+            if (sourceMode !== undefined) {
+                try {
+                    await chmod(newFullPath, sourceMode);
+                }
+                catch {
+                    // Best effort on non-POSIX filesystems
+                }
             }
             // Delete the source file
             await unlink(oldFullPath);
@@ -802,6 +868,14 @@ export class FileSystemService {
         }
         const oldFullPath = this.resolvePath(oldPath);
         const newFullPath = this.resolvePath(newPath);
+        if (oldFullPath === newFullPath) {
+            return {
+                success: false,
+                oldPath,
+                newPath,
+                message: `Source and target paths are the same: ${oldPath}. Please provide a different target path.`
+            };
+        }
         try {
             const sourceStat = await stat(oldFullPath);
             if (sourceStat.isDirectory()) {
@@ -830,52 +904,66 @@ export class FileSystemService {
             };
         }
         try {
-            if (!overwrite) {
+            await mkdir(dirname(newFullPath), { recursive: true });
+            if (await this.isExistingDirectory(newFullPath)) {
+                return {
+                    success: false,
+                    oldPath,
+                    newPath,
+                    message: `Target path is a directory: ${newPath}. Please provide a file path.`
+                };
+            }
+            if (overwrite) {
                 try {
-                    await access(newFullPath, constants.F_OK);
-                    return {
-                        success: false,
-                        oldPath,
-                        newPath,
-                        message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
-                    };
+                    await rename(oldFullPath, newFullPath);
                 }
                 catch (error) {
-                    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+                    if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
+                        await copyFile(oldFullPath, newFullPath);
+                        await unlink(oldFullPath);
+                    }
+                    else {
                         throw error;
                     }
                 }
             }
-            await mkdir(dirname(newFullPath), { recursive: true });
-            if (overwrite) {
+            else {
+                // Atomic no-overwrite move: hard link fails with EEXIST if target exists;
+                // fall back to COPYFILE_EXCL when hard links aren't supported or cross-device.
                 try {
-                    const targetStat = await stat(newFullPath);
-                    if (targetStat.isDirectory()) {
+                    await link(oldFullPath, newFullPath);
+                    await unlink(oldFullPath);
+                }
+                catch (error) {
+                    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+                    if (code === 'EEXIST') {
                         return {
                             success: false,
                             oldPath,
                             newPath,
-                            message: `Target path is a directory: ${newPath}. Please provide a file path.`
+                            message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
                         };
                     }
-                    await unlink(newFullPath);
-                }
-                catch (error) {
-                    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+                    if (code === 'EXDEV' || code === 'EPERM' || code === 'ENOTSUP' || code === 'ENOSYS') {
+                        try {
+                            await copyFile(oldFullPath, newFullPath, constants.COPYFILE_EXCL);
+                            await unlink(oldFullPath);
+                        }
+                        catch (copyErr) {
+                            if (copyErr instanceof Error && 'code' in copyErr && copyErr.code === 'EEXIST') {
+                                return {
+                                    success: false,
+                                    oldPath,
+                                    newPath,
+                                    message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
+                                };
+                            }
+                            throw copyErr;
+                        }
+                    }
+                    else {
                         throw error;
                     }
-                }
-            }
-            try {
-                await rename(oldFullPath, newFullPath);
-            }
-            catch (error) {
-                if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
-                    await copyFile(oldFullPath, newFullPath);
-                    await unlink(oldFullPath);
-                }
-                else {
-                    throw error;
                 }
             }
             return {
@@ -973,9 +1061,17 @@ export class FileSystemService {
             const size = stats.size;
             const lastModified = stats.mtime.getTime();
             // Quick check for frontmatter without reading full content
-            const file = await readFile(fullPath, 'utf-8');
-            const firstChunk = file.slice(0, 100);
-            const hasFrontmatter = /^---\r?\n/.test(firstChunk);
+            const handle = await open(fullPath, 'r');
+            let firstChunk = '';
+            try {
+                const buf = Buffer.alloc(16);
+                const { bytesRead } = await handle.read(buf, 0, 16, 0);
+                firstChunk = buf.subarray(0, bytesRead).toString('utf-8');
+            }
+            finally {
+                await handle.close();
+            }
+            const hasFrontmatter = /^\ufeff?---\r?\n/.test(firstChunk);
             return {
                 path,
                 size,
@@ -995,6 +1091,15 @@ export class FileSystemService {
     async manageTags(params) {
         const { operation, tags = [] } = params;
         const path = this.normalizePath(params.path);
+        if (!VALID_TAG_OPERATIONS.has(operation)) {
+            return {
+                path,
+                operation,
+                tags: [],
+                success: false,
+                message: `Invalid tag operation: ${String(operation)}. Must be 'add', 'remove', or 'list'.`
+            };
+        }
         if (!this.pathFilter.isAllowedNote(path)) {
             return {
                 path,
@@ -1007,29 +1112,18 @@ export class FileSystemService {
         try {
             return await this.withPathLock(path, async (fullPath) => {
                 const note = await this.readNote(fullPath);
-                let currentTags = [];
-                // Extract tags from frontmatter
-                if (note.frontmatter.tags) {
-                    if (Array.isArray(note.frontmatter.tags)) {
-                        currentTags = note.frontmatter.tags;
-                    }
-                    else if (typeof note.frontmatter.tags === 'string') {
-                        currentTags = [note.frontmatter.tags];
-                    }
-                }
-                // Also extract inline tags from content
-                const inlineTagMatches = note.content.match(/#[a-zA-Z0-9_-]+/g) || [];
-                const inlineTags = inlineTagMatches.map(tag => tag.slice(1)); // Remove #
-                currentTags = [...new Set([...currentTags, ...inlineTags])]; // Deduplicate
+                const fmTags = extractFrontmatterTags(note.frontmatter);
                 if (operation === 'list') {
+                    const allTags = [...new Set([...fmTags, ...extractInlineTags(note.content)])];
                     return {
                         path,
                         operation,
-                        tags: currentTags,
+                        tags: allTags,
                         success: true
                     };
                 }
-                let newTags = [...currentTags];
+                // Mutations only touch frontmatter tags; inline #tags in the body stay untouched (#275).
+                let newTags = [...fmTags];
                 if (operation === 'add') {
                     for (const tag of tags) {
                         if (!newTags.includes(tag)) {
@@ -1114,16 +1208,14 @@ export class FileSystemService {
                 const entryRelativePath = relativePath
                     ? `${relativePath}/${entry.name}`
                     : entry.name;
-                if (!this.pathFilter.isAllowed(entryRelativePath)) {
-                    continue;
-                }
                 if (entry.isDirectory()) {
-                    if (!this.pathFilter.isAllowed(`${entryRelativePath}/test.md`)) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelativePath)) {
                         continue;
                     }
                     await scan(join(dirPath, entry.name), entryRelativePath);
                 }
                 else if (entry.isFile() &&
+                    this.pathFilter.isAllowedNote(entryRelativePath) &&
                     (isPathQualified
                         ? entryRelativePath === normalizedName
                         : entry.name === normalizedName)) {
@@ -1236,50 +1328,52 @@ export class FileSystemService {
         return lines.slice(clampedStart - 1, clampedEnd).join('\n');
     }
     async getVaultStats(recentCount = 5) {
-        let totalNotes = 0;
         let totalFolders = 0;
         let totalSize = 0;
-        const recentFiles = [];
+        const noteFiles = [];
         const scanDirectory = async (dirPath, relativePath = '') => {
             const entries = await readdir(dirPath, { withFileTypes: true });
+            const subDirs = [];
             for (const entry of entries) {
                 const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
                 const fullEntryPath = join(dirPath, entry.name);
                 if (entry.isDirectory()) {
-                    if (!this.pathFilter.isAllowedForListing(entryRelativePath)) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelativePath))
                         continue;
-                    }
                     totalFolders++;
-                    await scanDirectory(fullEntryPath, entryRelativePath);
+                    subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
                 }
-                else if (entry.isFile()) {
-                    if (!this.pathFilter.isAllowedNote(entryRelativePath)) {
-                        continue;
-                    }
-                    totalNotes++;
-                    const stats = await stat(fullEntryPath);
-                    totalSize += stats.size;
-                    // Track recent files
-                    const fileInfo = { path: entryRelativePath, modified: stats.mtime.getTime() };
-                    // Insert in sorted order (most recent first)
-                    const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
-                    if (insertIndex === -1) {
-                        if (recentFiles.length < recentCount) {
-                            recentFiles.push(fileInfo);
-                        }
-                    }
-                    else {
-                        recentFiles.splice(insertIndex, 0, fileInfo);
-                        if (recentFiles.length > recentCount) {
-                            recentFiles.pop();
-                        }
-                    }
+                else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+                    noteFiles.push({ fullPath: fullEntryPath, relativePath: entryRelativePath });
                 }
             }
+            if (subDirs.length > 0)
+                await Promise.all(subDirs);
         };
         await scanDirectory(this.vaultPath);
+        const recentFiles = [];
+        const BATCH_SIZE = 32;
+        for (let i = 0; i < noteFiles.length; i += BATCH_SIZE) {
+            const batch = noteFiles.slice(i, i + BATCH_SIZE);
+            const statsList = await Promise.all(batch.map(f => stat(f.fullPath)));
+            for (let j = 0; j < batch.length; j++) {
+                const stats = statsList[j];
+                totalSize += stats.size;
+                const fileInfo = { path: batch[j].relativePath, modified: stats.mtime.getTime() };
+                const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
+                if (insertIndex === -1) {
+                    if (recentFiles.length < recentCount)
+                        recentFiles.push(fileInfo);
+                }
+                else {
+                    recentFiles.splice(insertIndex, 0, fileInfo);
+                    if (recentFiles.length > recentCount)
+                        recentFiles.pop();
+                }
+            }
+        }
         return {
-            totalNotes,
+            totalNotes: noteFiles.length,
             totalFolders,
             totalSize,
             recentlyModified: recentFiles
@@ -1287,45 +1381,50 @@ export class FileSystemService {
     }
     async listAllTags(options = {}) {
         const tagCounts = new Map();
-        const inlineTagRegex = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+        const notePaths = [];
         const scanDirectory = async (dirPath, relativePath = '') => {
             const entries = await readdir(dirPath, { withFileTypes: true });
+            const subDirs = [];
             for (const entry of entries) {
                 const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
                 const fullEntryPath = join(dirPath, entry.name);
                 if (entry.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelativePath))
                         continue;
-                    await scanDirectory(fullEntryPath, entryRelativePath);
+                    subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
                 }
                 else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
-                    try {
-                        const content = await readFile(fullEntryPath, 'utf-8');
-                        const parsed = this.frontmatterHandler.parse(content);
-                        // Frontmatter tags
-                        const fmTags = parsed.frontmatter?.tags;
-                        if (Array.isArray(fmTags)) {
-                            for (const tag of fmTags) {
-                                if (typeof tag === 'string' && tag.trim()) {
-                                    const normalized = tag.trim().toLowerCase();
-                                    tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
-                                }
-                            }
-                        }
-                        // Inline #tags from body content
-                        let match;
-                        while ((match = inlineTagRegex.exec(parsed.content)) !== null) {
-                            const normalized = match[1].toLowerCase();
-                            tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
-                        }
-                    }
-                    catch {
-                        // Skip files that can't be read
-                    }
+                    notePaths.push(fullEntryPath);
                 }
             }
+            if (subDirs.length > 0)
+                await Promise.all(subDirs);
         };
         await scanDirectory(this.vaultPath);
+        const BATCH_SIZE = 32;
+        for (let i = 0; i < notePaths.length; i += BATCH_SIZE) {
+            const batch = notePaths.slice(i, i + BATCH_SIZE);
+            const contents = await Promise.all(batch.map(p => readFile(p, 'utf-8').catch(() => null)));
+            for (const content of contents) {
+                if (content === null)
+                    continue;
+                // Skip YAML parsing when the note has no frontmatter header.
+                const hasHeader = content.startsWith('---') || content.startsWith('\ufeff---');
+                let body = content;
+                if (hasHeader) {
+                    const parsed = this.frontmatterHandler.parse(content);
+                    for (const tag of extractFrontmatterTags(parsed.frontmatter)) {
+                        const normalized = tag.toLowerCase();
+                        tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
+                    }
+                    body = parsed.content;
+                }
+                for (const tag of extractInlineTags(body)) {
+                    const normalized = tag.toLowerCase();
+                    tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
+                }
+            }
+        }
         const { limit, minCount } = options;
         const tags = Array.from(tagCounts.entries())
             .map(([tag, count]) => ({ tag, count }))

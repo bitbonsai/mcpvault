@@ -38,6 +38,21 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.18.9",
+    date: "December 2026",
+    body: (
+      <>
+        <code>list_all_tags</code> takes optional <code>limit</code> and <code>minCount</code> for large vaults.
+        Obsidian links in tool results now open the note on macOS and Linux (
+        <a href="https://github.com/bitbonsai/mcpvault/issues/291" target="_blank" rel="noopener noreferrer">#291</a>,{" "}
+        <a href="https://github.com/bitbonsai/mcpvault/issues/283" target="_blank" rel="noopener noreferrer">#283</a>
+        , thanks{" "}
+        <a href="https://github.com/bayamo" target="_blank" rel="noopener noreferrer">@bayamo</a>
+        ).
+      </>
+    ),
+  },
+  {
     version: "v0.18.8",
     date: "December 2026",
     body: (
@@ -568,7 +583,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.18.9</span>
+              Recent updates <span class="version-pill">v0.19.0</span>
             </h3>
             <button
               type="button"
@@ -594,12 +609,8 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.18.9 (December 2026):</span> <code>list_all_tags</code> takes optional <code>limit</code> and <code>minCount</code> for large vaults.
-            Obsidian links in tool results now open the note on macOS and Linux (
-            <a href="https://github.com/bitbonsai/mcpvault/issues/291" target="_blank" rel="noopener noreferrer">#291</a>,{" "}
-            <a href="https://github.com/bitbonsai/mcpvault/issues/283" target="_blank" rel="noopener noreferrer">#283</a>
-            , thanks{" "}
-            <a href="https://github.com/bayamo" target="_blank" rel="noopener noreferrer">@bayamo</a>
+            <span class="entry-version">v0.19.0 (December 2026):</span> Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/275" target="_blank" rel="noopener noreferrer">#275</a>
             ).
           </p>
 

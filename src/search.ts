@@ -54,8 +54,13 @@ export class SearchService {
     const terms = searchQuery.split(/\s+/).filter(t => t.length > 0);
     const scoringTerms = terms.length > 1 ? [...terms, searchQuery] : terms;
 
-    // Recursively find all .md files
-    const markdownFiles = await this.findMarkdownFiles(this.vaultPath);
+    // Recursively find all .md files, pruning restricted/excluded/out-of-prefix dirs
+    const markdownFiles = await this.findMarkdownFiles(
+      this.vaultPath,
+      '',
+      normalizedPrefix,
+      normalizedExcludes
+    );
 
     // Pre-filter by pathFilter before I/O
     const prefixLen = this.vaultPath.length + 1;
@@ -70,7 +75,7 @@ export class SearchService {
     }
 
     // Read files in parallel batches
-    const BATCH_SIZE = 5;
+    const BATCH_SIZE = 32;
     for (let start = 0; start < allowedFiles.length; start += BATCH_SIZE) {
       const batch = allowedFiles.slice(start, start + BATCH_SIZE);
       const contents = await Promise.all(
@@ -83,24 +88,44 @@ export class SearchService {
 
         const { relativePath } = batch[i]!;
         let searchableText = '';
+        let lineOffset = 0;
 
-        // Prepare search text based on options
+        // Prepare search text based on options (CRLF-aware, preserving physical line numbers)
         if (searchContent && searchFrontmatter) {
           searchableText = content;
         } else if (searchContent) {
-          // Remove frontmatter from search
-          const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
-          searchableText = frontmatterMatch ? content.slice(frontmatterMatch[0].length) : content;
+          const frontmatterMatch = content.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---\r?\n/);
+          if (frontmatterMatch) {
+            searchableText = content.slice(frontmatterMatch[0].length);
+            lineOffset = frontmatterMatch[0].split('\n').length - 1;
+          } else {
+            searchableText = content;
+          }
         } else if (searchFrontmatter) {
-          // Search only frontmatter
-          const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
-          searchableText = frontmatterMatch ? frontmatterMatch[1] || '' : '';
+          const frontmatterMatch = content.match(/^---\r?\n(?:([\s\S]*?)\r?\n)?---\r?\n/);
+          if (frontmatterMatch) {
+            searchableText = frontmatterMatch[1] || '';
+            lineOffset = 1;
+          } else {
+            searchableText = '';
+          }
         }
 
         const searchIn = caseSensitive ? searchableText : searchableText.toLowerCase();
 
-        // Collect corpus stats for reranking
-        const docLength = searchIn.split(/\s+/).filter(w => w.length > 0).length;
+        // Collect corpus stats for reranking (count words without allocating an array)
+        let docLength = 0;
+        let inWord = false;
+        for (let k = 0; k < searchIn.length; k++) {
+          const c = searchIn.charCodeAt(k);
+          const isSpace = c === 32 || c === 10 || c === 13 || c === 9;
+          if (!isSpace && !inWord) {
+            docLength++;
+            inWord = true;
+          } else if (isSpace) {
+            inWord = false;
+          }
+        }
         totalDocLength += docLength;
         docCount++;
         for (const term of scoringTerms) {
@@ -156,9 +181,9 @@ export class SearchService {
               matchCount += count;
             }
 
-            // Find line number of first match
+            // Find physical 1-indexed line number of first match
             const lines = searchableText.slice(0, firstIndex).split('\n');
-            lineNumber = lines.length;
+            lineNumber = lines.length + lineOffset;
           } else {
             // Filename-only match: use beginning of content as excerpt
             excerpt = searchableText.slice(0, 50).trim();
@@ -190,24 +215,45 @@ export class SearchService {
     return results;
   }
 
-  private async findMarkdownFiles(dirPath: string): Promise<string[]> {
+  private async findMarkdownFiles(
+    dirPath: string,
+    relativePath: string = '',
+    normalizedPrefix: string = '',
+    normalizedExcludes: string[] = []
+  ): Promise<string[]> {
     const markdownFiles: string[] = [];
 
     try {
       const entries = await readdir(dirPath, { withFileTypes: true });
 
+      const subDirs: Promise<string[]>[] = [];
+
       for (const entry of entries) {
+        const entryRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
         const fullPath = join(dirPath, entry.name);
 
         if (entry.isDirectory()) {
-          // Recursively search subdirectories
-          const subFiles = await this.findMarkdownFiles(fullPath);
-          markdownFiles.push(...subFiles);
+          if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
+          if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex))) continue;
+          if (
+            normalizedPrefix &&
+            !isUnderSubtree(entryRelative, normalizedPrefix) &&
+            !normalizedPrefix.startsWith(entryRelative + '/')
+          ) {
+            continue;
+          }
+          subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes));
         } else if (entry.isFile() && entry.name.endsWith('.md')) {
           markdownFiles.push(fullPath);
         }
       }
-    } catch (error) {
+
+      if (subDirs.length > 0) {
+        for (const subFiles of await Promise.all(subDirs)) {
+          markdownFiles.push(...subFiles);
+        }
+      }
+    } catch {
       // Skip directories that can't be read
     }
 

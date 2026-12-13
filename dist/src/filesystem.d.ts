@@ -34,7 +34,7 @@ export declare class FileSystemService {
      * and the vault path prefix when a caller accidentally passes an absolute path
      * (e.g. "/Users/me/vault/wiki/note.md" instead of "wiki/note.md").
      */
-    private normalizePath;
+    normalizePath(inputPath: string): string;
     private resolvePath;
     private withPathLock;
     private atomicWrite;

@@ -11,11 +11,12 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Announcement
 
-- MCPVault runs on [MCP v2](https://modelcontextprotocol.io/specification/latest), the latest MCP specification. Existing and new clients showed no material slowdown in [our benchmarks](https://mcpvault.org/benchmarks.md).
+- MCPVault is over 60% faster. 2.8× faster search, 2.9× faster tags, 4.2× faster stats. No index. See [benchmarks](https://mcpvault.org/benchmarks.md).
 - The [Obsidian skill](/skill.md) routes file operations to MCPVault, app actions to Obsidian CLI, and sync tasks to Git.
 
 ## Recent Updates
 
+- **v0.19.0 (December 2026):** Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits. ([#275](https://github.com/bitbonsai/mcpvault/issues/275))
 - **v0.18.9 (December 2026):** `list_all_tags` takes optional `limit` and `minCount` for large vaults. Obsidian links in tool results now open the note on macOS and Linux. ([#291](https://github.com/bitbonsai/mcpvault/issues/291), [#283](https://github.com/bitbonsai/mcpvault/issues/283), thanks [@bayamo](https://github.com/bayamo))
 - **v0.18.8 (December 2026):** Appends and frontmatter updates no longer pad untouched lists like `tags: [a, b]`. `get_notes_info` reports missing and denied paths instead of dropping them. ([#288](https://github.com/bitbonsai/mcpvault/issues/288), [#290](https://github.com/bitbonsai/mcpvault/issues/290), thanks [@bayamo](https://github.com/bayamo))
 - **v0.18.7 (December 2026):** `move_file` can no longer turn a non-note file into a note or a note into another file type. On Windows, short names like `GIT~1` and stream names can no longer reach restricted folders.

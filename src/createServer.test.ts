@@ -427,3 +427,38 @@ test("failed directory move_note is followed by list, read, and a valid move", a
     await server.close();
   }
 }, 10_000);
+
+test("rejects non-boolean flags and invalid destructive modes without mutating files", async () => {
+  await writeFile(join(testVaultPath, "source.md"), "src");
+  await writeFile(join(testVaultPath, "target.md"), "saved");
+
+  const { server, client } = await connectClient({ excludePaths: ["Archive"] });
+  try {
+    const badMove = await client.callTool({
+      name: "move_note",
+      arguments: { oldPath: "source.md", newPath: "target.md", overwrite: "false" } as any,
+    });
+    expect(badMove.isError).toBe(true);
+    expect(await readFile(join(testVaultPath, "target.md"), "utf8")).toBe("saved");
+    expect(await readFile(join(testVaultPath, "source.md"), "utf8")).toBe("src");
+
+    const badDelete = await client.callTool({
+      name: "delete_note",
+      arguments: { path: "target.md", confirmPath: "target.md", trashMode: "vault" } as any,
+    });
+    expect(badDelete.isError).toBe(true);
+    expect(await readFile(join(testVaultPath, "target.md"), "utf8")).toBe("saved");
+
+    await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+    await writeFile(join(testVaultPath, "Archive/old.md"), "old");
+    const absExcluded = await client.callTool({
+      name: "list_directory",
+      arguments: { path: join(testVaultPath, "Archive") },
+    });
+    expect(absExcluded.isError).toBe(true);
+    expect((absExcluded.content as any)[0].text).toContain("excluded by server configuration");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
