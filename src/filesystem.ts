@@ -804,13 +804,6 @@ export class FileSystemService {
     };
 
     try {
-      let sourceMode: number | undefined;
-      try {
-        sourceMode = (await stat(oldFullPath)).mode & 0o777;
-      } catch {
-        // Handled by readFile below
-      }
-
       let content: string;
       try {
         content = await readFile(oldFullPath, 'utf-8');
@@ -862,12 +855,11 @@ export class FileSystemService {
         throw error;
       }
 
-      if (sourceMode !== undefined) {
-        try {
-          await chmod(newFullPath, sourceMode);
-        } catch {
-          // Best effort on non-POSIX filesystems
-        }
+      try {
+        const sourceMode = (await stat(oldFullPath)).mode & 0o777;
+        await chmod(newFullPath, sourceMode);
+      } catch {
+        // Best effort on non-POSIX filesystems
       }
 
       // Delete the source file
@@ -1134,9 +1126,9 @@ export class FileSystemService {
 
         const fullPath = this.resolvePath(path);
 
-        let stats;
+        let handle;
         try {
-          stats = await stat(fullPath);
+          handle = await open(fullPath, 'r');
         } catch (error) {
           if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
             throw new Error(`File not found: ${path}`);
@@ -1144,13 +1136,14 @@ export class FileSystemService {
           throw error;
         }
 
-        const size = stats.size;
-        const lastModified = stats.mtime.getTime();
-
-        // Quick check for frontmatter without reading full content
-        const handle = await open(fullPath, 'r');
+        let size: number;
+        let lastModified: number;
         let firstChunk = '';
         try {
+          // Stat and prefix-read on the same file descriptor (no TOCTOU, no full-file load)
+          const stats = await handle.stat();
+          size = stats.size;
+          lastModified = stats.mtime.getTime();
           const buf = Buffer.alloc(16);
           const { bytesRead } = await handle.read(buf, 0, 16, 0);
           firstChunk = buf.subarray(0, bytesRead).toString('utf-8');

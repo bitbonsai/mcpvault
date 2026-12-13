@@ -741,13 +741,6 @@ export class FileSystemService {
             message: `Source file not found: ${oldPath}. Use list_directory to see available files.`
         };
         try {
-            let sourceMode;
-            try {
-                sourceMode = (await stat(oldFullPath)).mode & 0o777;
-            }
-            catch {
-                // Handled by readFile below
-            }
             let content;
             try {
                 content = await readFile(oldFullPath, 'utf-8');
@@ -800,13 +793,12 @@ export class FileSystemService {
                 }
                 throw error;
             }
-            if (sourceMode !== undefined) {
-                try {
-                    await chmod(newFullPath, sourceMode);
-                }
-                catch {
-                    // Best effort on non-POSIX filesystems
-                }
+            try {
+                const sourceMode = (await stat(oldFullPath)).mode & 0o777;
+                await chmod(newFullPath, sourceMode);
+            }
+            catch {
+                // Best effort on non-POSIX filesystems
             }
             // Delete the source file
             await unlink(oldFullPath);
@@ -1048,9 +1040,9 @@ export class FileSystemService {
                 throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
             }
             const fullPath = this.resolvePath(path);
-            let stats;
+            let handle;
             try {
-                stats = await stat(fullPath);
+                handle = await open(fullPath, 'r');
             }
             catch (error) {
                 if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
@@ -1058,12 +1050,14 @@ export class FileSystemService {
                 }
                 throw error;
             }
-            const size = stats.size;
-            const lastModified = stats.mtime.getTime();
-            // Quick check for frontmatter without reading full content
-            const handle = await open(fullPath, 'r');
+            let size;
+            let lastModified;
             let firstChunk = '';
             try {
+                // Stat and prefix-read on the same file descriptor (no TOCTOU, no full-file load)
+                const stats = await handle.stat();
+                size = stats.size;
+                lastModified = stats.mtime.getTime();
                 const buf = Buffer.alloc(16);
                 const { bytesRead } = await handle.read(buf, 0, 16, 0);
                 firstChunk = buf.subarray(0, bytesRead).toString('utf-8');
