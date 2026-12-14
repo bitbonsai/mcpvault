@@ -128,7 +128,9 @@ export class FileSystemService {
         // real path and the path as given, which differ when the vault or one of
         // its parents is a symlink (e.g. /var -> /private/var on macOS).
         for (const vault of [this.vaultPath, this.lexicalVaultPath]) {
-            const vaultPrefix = vault.replace(/\\/g, '/');
+            // Drop a trailing separator (e.g. Windows drive root "Z:/" or POSIX "/").
+            const raw = vault.replace(/\\/g, '/');
+            const vaultPrefix = raw.endsWith('/') ? raw.slice(0, -1) : raw;
             if (normalized.startsWith(vaultPrefix + '/')) {
                 return normalized.slice(vaultPrefix.length + 1);
             }

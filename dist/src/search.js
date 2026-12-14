@@ -1,4 +1,4 @@
-import { join, resolve } from 'path';
+import { join, relative, resolve } from 'path';
 import { readFile, readdir } from 'node:fs/promises';
 import { generateObsidianUri } from './uri.js';
 /** Normalize a subtree path: forward slashes, no leading/trailing slashes. */
@@ -37,10 +37,11 @@ export class SearchService {
         // Recursively find all .md files, pruning restricted/excluded/out-of-prefix dirs
         const markdownFiles = await this.findMarkdownFiles(this.vaultPath, '', normalizedPrefix, normalizedExcludes);
         // Pre-filter by pathFilter before I/O
-        const prefixLen = this.vaultPath.length + 1;
         const allowedFiles = [];
         for (const fullPath of markdownFiles) {
-            const relativePath = fullPath.substring(prefixLen).replace(/\\/g, '/');
+            // relative() rather than substring(vaultPath.length + 1): a vault at a drive or share root
+            // (e.g. "Z:\") already ends in a separator, and the fixed offset cut the first character.
+            const relativePath = relative(this.vaultPath, fullPath).replace(/\\/g, '/');
             if (!this.pathFilter.isAllowedNote(relativePath))
                 continue;
             // Scope to the requested subtree, and skip excluded subtrees, before I/O
