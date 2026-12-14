@@ -90,7 +90,7 @@ website-shibumi/       # Bun + Hono + TSX website serving mcpvault.org (separate
 
 ### Key Implementation Details
 
-- **Paths**: Always relative to vault root. Leading slashes stripped. Whitespace trimmed automatically.
+- **Paths**: Always relative to vault root. Absolute paths inside the vault have the vault prefix stripped; outside absolute paths are rejected (#311). Whitespace trimmed automatically.
 - **Frontmatter**: Always use FrontmatterHandler for read/write. `originalContent` field has raw file content. Empty frontmatter = no YAML block.
 - **Write modes**: overwrite (default), append (content to end, merge frontmatter), prepend (content to beginning, merge frontmatter)
 - **Patch**: Exact string match including whitespace/newlines. `replaceAll: false` (default) fails on multiple matches to prevent accidents.

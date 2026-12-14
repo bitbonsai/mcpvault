@@ -337,8 +337,9 @@ export function createServer(vaultPath, options = {}) {
                         ...(fm !== undefined && { frontmatter: fm }),
                         mode: trimmedArgs.mode || 'overwrite'
                     });
+                    const writtenPath = fileSystem.normalizePath(trimmedArgs.path);
                     return {
-                        content: [{ type: "text", text: `Successfully wrote note: ${trimmedArgs.path} (mode: ${trimmedArgs.mode || 'overwrite'})` }]
+                        content: [{ type: "text", text: `Successfully wrote note: ${writtenPath} (mode: ${trimmedArgs.mode || 'overwrite'})` }]
                     };
                 }
                 case "patch_note": {
@@ -444,8 +445,9 @@ export function createServer(vaultPath, options = {}) {
                         frontmatter: fm,
                         ...(merge !== undefined && { merge })
                     });
+                    const updatedPath = fileSystem.normalizePath(trimmedArgs.path);
                     return {
-                        content: [{ type: "text", text: `Successfully updated frontmatter for: ${trimmedArgs.path}` }]
+                        content: [{ type: "text", text: `Successfully updated frontmatter for: ${updatedPath}` }]
                     };
                 }
                 case "get_notes_info": {

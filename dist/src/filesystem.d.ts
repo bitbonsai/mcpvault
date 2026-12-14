@@ -30,9 +30,11 @@ export declare class FileSystemService {
     private lexicalVaultPath;
     constructor(vaultPath: string, pathFilter?: PathFilter, frontmatterHandler?: FrontmatterHandler);
     /**
-     * Normalize an incoming path to be vault-relative. Strips leading slashes
-     * and the vault path prefix when a caller accidentally passes an absolute path
-     * (e.g. "/Users/me/vault/wiki/note.md" instead of "wiki/note.md").
+     * Normalize an incoming path to be vault-relative. Strips the vault path
+     * prefix when a caller passes an absolute path inside the vault
+     * (e.g. "/Users/me/vault/wiki/note.md" -> "wiki/note.md"). Bare "/" maps to
+     * the vault root; other absolute paths stay absolute so resolvePath()
+     * rejects them as outside the vault (#311).
      */
     normalizePath(inputPath: string): string;
     private resolvePath;

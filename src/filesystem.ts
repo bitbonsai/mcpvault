@@ -124,23 +124,24 @@ export class FileSystemService {
   }
 
   /**
-   * Normalize an incoming path to be vault-relative. Strips leading slashes
-   * and the vault path prefix when a caller accidentally passes an absolute path
-   * (e.g. "/Users/me/vault/wiki/note.md" instead of "wiki/note.md").
+   * Normalize an incoming path to be vault-relative. Strips the vault path
+   * prefix when a caller passes an absolute path inside the vault
+   * (e.g. "/Users/me/vault/wiki/note.md" -> "wiki/note.md"). Bare "/" maps to
+   * the vault root; other absolute paths stay absolute so resolvePath()
+   * rejects them as outside the vault (#311).
    */
   normalizePath(inputPath: string): string {
     if (!inputPath) return '';
     let p = inputPath.trim();
+    if (p === '/') return '';
     // Expand ~ to home directory so "~/vault/note.md" can be matched
     if (p.startsWith('~/') || p === '~') {
       p = p.replace('~', homedir());
     }
     // Normalize path separators for cross-platform comparison (Windows backslashes)
     const normalized = p.replace(/\\/g, '/');
-    // Strip vault path prefix before stripping leading slash, so absolute paths
-    // like "/Users/me/vault/wiki/note.md" are handled correctly. Check both the
-    // real path and the path as given, which differ when the vault or one of
-    // its parents is a symlink (e.g. /var -> /private/var on macOS).
+    // Strip vault path prefix so absolute paths inside the vault (including
+    // through a symlinked vault parent like /var -> /private/var) resolve cleanly.
     for (const vault of [this.vaultPath, this.lexicalVaultPath]) {
       // Drop a trailing separator (e.g. Windows drive root "Z:/" or POSIX "/").
       const raw = vault.replace(/\\/g, '/');
@@ -152,7 +153,7 @@ export class FileSystemService {
         return '';
       }
     }
-    return p.startsWith('/') ? p.slice(1) : p;
+    return p;
   }
 
   private resolvePath(relativePath: string, followSymlinks = false): string {
