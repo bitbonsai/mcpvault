@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-14
+
+### Added
+
+- All 18 MCP tools now declare standard MCP annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`) so clients can distinguish read-only tools from mutating tools ([#164](https://github.com/bitbonsai/mcpvault/pull/164), thanks [@badigit](https://github.com/badigit)).
+
+### Fixed
+
+- Vaults at a Windows drive root (`Z:\`) or share root (`\\host\share`) now work cleanly in `patch_note`, `update_frontmatter`, and `search_notes` ([#281](https://github.com/bitbonsai/mcpvault/issues/281), [#314](https://github.com/bitbonsai/mcpvault/pull/314), thanks [@jordanbedford](https://github.com/jordanbedford)).
+- Absolute paths outside the vault (such as `/tmp/outside/note.md`) are now rejected with `Path traversal not allowed` instead of writing a nested folder inside the vault; `write_note` and `update_frontmatter` report the normalized vault-relative path ([#311](https://github.com/bitbonsai/mcpvault/issues/311), [#315](https://github.com/bitbonsai/mcpvault/pull/315)).
+
 ## [0.19.0] - 2026-12-12
 
 ### Changed
