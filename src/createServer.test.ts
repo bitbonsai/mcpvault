@@ -483,3 +483,35 @@ test("MCP tool annotations classify every tool through the public client API", a
     await server.close();
   }
 });
+
+test("rejects absolute paths outside the vault and reports vault-relative path for in-vault writes (#311)", async () => {
+  const { server, client } = await connectClient();
+  try {
+    const outside = await client.callTool({
+      name: "write_note",
+      arguments: { path: "/tmp/outside-vault/leak.md", content: "nope" },
+    });
+    expect(outside.isError).toBe(true);
+    expect((outside.content as any)[0].text).toContain("Path traversal not allowed");
+    await expect(readFile(join(testVaultPath, "tmp/outside-vault/leak.md"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    const insideAbs = join(testVaultPath, "nested/inside.md");
+    const inside = await client.callTool({
+      name: "write_note",
+      arguments: { path: insideAbs, content: "ok" },
+    });
+    expect(inside.isError).toBeFalsy();
+    expect((inside.content as any)[0].text).toContain("Successfully wrote note: nested/inside.md");
+    expect(await readFile(insideAbs, "utf8")).toBe("ok");
+
+    const rootList = await client.callTool({
+      name: "list_directory",
+      arguments: { path: "/" },
+    });
+    expect(rootList.isError).toBeFalsy();
+    expect(JSON.parse((rootList.content as any)[0].text).dirs).toContain("nested");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

@@ -369,8 +369,9 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
             ...(fm !== undefined && { frontmatter: fm }),
             mode: trimmedArgs.mode || 'overwrite'
           });
+          const writtenPath = fileSystem.normalizePath(trimmedArgs.path);
           return {
-            content: [{ type: "text", text: `Successfully wrote note: ${trimmedArgs.path} (mode: ${trimmedArgs.mode || 'overwrite'})` }]
+            content: [{ type: "text", text: `Successfully wrote note: ${writtenPath} (mode: ${trimmedArgs.mode || 'overwrite'})` }]
           };
         }
 
@@ -489,8 +490,9 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
             frontmatter: fm,
             ...(merge !== undefined && { merge })
           });
+          const updatedPath = fileSystem.normalizePath(trimmedArgs.path);
           return {
-            content: [{ type: "text", text: `Successfully updated frontmatter for: ${trimmedArgs.path}` }]
+            content: [{ type: "text", text: `Successfully updated frontmatter for: ${updatedPath}` }]
           };
         }
 
