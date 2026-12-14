@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-12
+
+### Changed
+
+- Over 60% faster vault scans with no index or background process: `search_notes` is 2.8× faster, `list_all_tags` is 2.9× faster, `get_vault_stats` is 4.2× faster, and `get_notes_info` is 2.0× faster (reads only the first 16 bytes instead of full notes).
+- Removed 10 redundant default regex globs in `PathFilter` (already enforced by segment checks) and pruned restricted/excluded/out-of-prefix directories before recursing in `search_notes`.
+- Updated MCP SDK packages to 2.5.0 and refreshed website Hono/Zod dependencies.
+
+### Fixed
+
+- `move_file` now rejects same-path moves without deleting the source, no longer unlinks the destination before replacing on `overwrite: true`, and uses atomic exclusive moves (`link` + `unlink` with `COPYFILE_EXCL` fallback) when `overwrite: false`.
+- `move_note` now preserves POSIX file permissions.
+- Destructive tool arguments (`trashMode`, `mode`, `operation`, and boolean flags like `overwrite`, `replaceAll`, `merge`) are validated at runtime so invalid values never fall through to deletion or overwrite.
+- `delete_note` local trash verifies containment inside `.trash` and preserves non-`.md` note extensions on collision.
+- `search_notes` now returns physical 1-indexed line numbers matching `read_note_lines` and handles CRLF frontmatter delimiters.
+- `manage_tags` `add`/`remove` now mutate only frontmatter tags instead of copying inline `#tags` into YAML; `list_all_tags` now reads scalar YAML tags and shares inline tag extraction ([#275](https://github.com/bitbonsai/mcpvault/issues/275)).
+- `write_note` append/prepend without frontmatter changes now preserve empty YAML blocks, `---json` headers, and UTF-8 BOMs byte-for-byte.
+- `wiki_link` now resolves notes inside dotted folders (such as `2026.12/Diary.md`).
+- `list_directory` now enforces `--exclude` consistently for absolute vault paths.
+- Fixed `npm start` (`server.ts` package lookup), `npm run website`, and removed redundant `prepack` install.
+
+## [0.18.9] - 2026-12-01
+
+### Added
+
+- `list_all_tags` takes two optional parameters for large vaults: `minCount` drops tags used fewer times than the given number, and `limit` returns only the N most frequent tags. `minCount` applies first. Each must be a positive integer. Without them the output is unchanged ([#291](https://github.com/bitbonsai/mcpvault/issues/291), thanks [@bayamo](https://github.com/bayamo))
+
+### Fixed
+
+- `obsidianUri` links now use `obsidian://open?path=` with the encoded absolute path. The old `obsidian:///` form produced four slashes for normal macOS and Linux vaults and broke for vaults at a drive or filesystem root ([#283](https://github.com/bitbonsai/mcpvault/issues/283), thanks [@bayamo](https://github.com/bayamo))
+
+## [0.18.8] - 2026-12-01
+
+### Fixed
+
+- Untouched flow-style lists in frontmatter, such as `tags: [a, b]`, are no longer rewritten as `tags: [ a, b ]` by `write_note` append or prepend or by `update_frontmatter`. Appending or prepending without frontmatter changes leaves the frontmatter as it was ([#288](https://github.com/bitbonsai/mcpvault/issues/288), thanks [@bayamo](https://github.com/bayamo))
+- `get_notes_info` now returns a `{ path, error }` entry for each missing or access-denied path instead of dropping it, so callers can tell a failed path from one they never asked for. Entries for notes that exist are unchanged ([#290](https://github.com/bitbonsai/mcpvault/issues/290), thanks [@bayamo](https://github.com/bayamo))
+
+## [0.18.7] - 2026-12-01
+
+### Security
+- `move_file` rejects moves between a note and a non-note path, so a file such as `LICENSE` can no longer be renamed to `.md` and read, and a note can no longer become `run.sh`. Moves within one class still work.
+- Paths resolve to their on-disk names before the deny-list runs. On Windows, 8.3 short names such as `GIT~1` no longer reach `.git`, and on macOS, case-folding variants such as `node_moduleſ` no longer reach `node_modules`. Path segments containing a colon, including NTFS stream names, are rejected.
+
+## [0.18.6] - 2026-12-01
+
+### Security
+- Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Reads, listings, deletes and moves now check where a link points, and `list_directory` hides links into restricted folders.
+- Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`, and a note symlink must point to a note. Folders and `move_file` work as before.
+
+### Dependencies
+- Updated `cross-spawn` to 7.1.2 for GHSA-ghv9-86vm-4v8m. It is reached only through system-trash support on Linux, which does not spawn batch files.
+
+## [0.18.5] - 2026-11-29
+
+### Security
+- On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`. These paths, and any path that resolves to another drive, are now rejected (thanks [@Szastak](https://github.com/Szastak)).
+
+## [0.18.4] - 2026-11-14
+
+### Fixed
+- Absolute paths now resolve when the vault path is, or sits under, a symlink. Before, a path built from the symlinked vault path was treated as relative: reads failed with `File not found`, and `write_note` created the file under a nested copy of the absolute path inside the vault.
+
 ## [0.18.3] - 2026-11-01
 
 ### Fixed

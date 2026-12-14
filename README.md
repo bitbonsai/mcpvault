@@ -16,7 +16,7 @@ A local MCP server that lets compatible clients read, search, and edit notes in 
 
 <div align="center">
 
-[![GitHub Stars](https://img.shields.io/github/stars/bitbonsai/mcpvault?style=flat&logo=github&logoColor=white&color=9065ea&labelColor=262626)](https://github.com/bitbonsai/mcpvault) [![npm version](https://img.shields.io/npm/v/%40bitbonsai%2Fmcpvault?style=flat&logo=npm&logoColor=white&color=9065ea&labelColor=262626)](https://www.npmjs.com/package/@bitbonsai/mcpvault) [![npm downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fmcpvault.org%2Fapi%2Fdownloads.json&style=flat&logo=npm&logoColor=white&color=9065ea&labelColor=262626)](https://www.npmjs.com/package/@bitbonsai/mcpvault) [![GitHub Sponsors](https://img.shields.io/github/sponsors/BitBonsai?style=flat&logo=github&logoColor=white&color=9065ea&labelColor=262626)](https://github.com/sponsors/bitbonsai) [![Ko-Fi](https://img.shields.io/badge/Ko--fi-Support%20Me-9065ea?style=flat&logo=ko-fi&logoColor=white&labelColor=262626)](https://ko-fi.com/bitbonsai) [![Liberapay](https://img.shields.io/badge/Liberapay-Weekly%20Support-9065ea?style=flat&logo=liberapay&logoColor=white&labelColor=262626)](https://liberapay.com/bitbonsai/)
+[![GitHub Stars](https://img.shields.io/github/stars/bitbonsai/mcpvault?style=flat&logo=github&logoColor=white&color=9065ea&labelColor=262626)](https://github.com/bitbonsai/mcpvault) [![npm version](https://img.shields.io/npm/v/%40bitbonsai%2Fmcpvault?style=flat&logo=npm&logoColor=white&color=9065ea&labelColor=262626)](https://www.npmjs.com/package/@bitbonsai/mcpvault) [![npm downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fmcpvault.org%2Fapi%2Fdownloads.json&style=flat&logo=npm&logoColor=white&color=9065ea&labelColor=262626)](https://www.npmjs.com/package/@bitbonsai/mcpvault) [![Ko-Fi](https://img.shields.io/badge/Ko--fi-Support%20Me-9065ea?style=flat&logo=ko-fi&logoColor=white&labelColor=262626)](https://ko-fi.com/bitbonsai)
 
 </div>
 
@@ -754,7 +754,7 @@ Search for notes in the vault by content or frontmatter with multi-word matching
     "ex": "...machine learning...",
     "mc": 2,
     "ln": 15,
-    "uri": "obsidian://open?vault=MyVault&file=ai-research.md"
+    "uri": "obsidian://open?path=%2FUsers%2Fme%2FMyVault%2Fai-research"
   }
 ]
 ```
@@ -919,9 +919,12 @@ Get metadata for notes without reading full content.
     "size": 1024,
     "modified": 1695456000000,
     "hasFrontmatter": true
-  }
+  },
+  { "path": "note2.md", "error": "File not found: note2.md" }
 ]
 ```
+
+Each requested path gets one entry. A path that is missing or access-denied comes back as `{ path, error }` instead of metadata.
 
 ### `get_vault_stats`
 
@@ -954,6 +957,29 @@ Get high-level vault statistics without reading note contents.
     }
   ]
 }
+```
+
+### `list_all_tags`
+
+List every tag in the vault with its count, from frontmatter `tags` and inline `#hashtags`, sorted by count. Both parameters are optional. `minCount` drops tags used fewer times than the given number. `limit` keeps only the first N tags after that. Each must be a positive integer. Leave both out to get every tag.
+
+**Request:**
+
+```json
+{
+  "name": "list_all_tags",
+  "arguments": {
+    "minCount": 2,
+    "limit": 20,
+    "prettyPrint": false
+  }
+}
+```
+
+**Response:**
+
+```json
+[{"tag": "project", "count": 12}, {"tag": "status/active", "count": 5}]
 ```
 
 ## Security boundaries

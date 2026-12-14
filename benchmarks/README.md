@@ -1,6 +1,16 @@
-# MCP v1 vs MCP v2 benchmarks
+# MCPVault benchmarks
 
-Latency comparison behind https://mcpvault.org/benchmarks.
+Scripts behind https://mcpvault.org/benchmarks.
+
+## Performance comparison (`bench-perf.mjs`)
+
+Usage: `node benchmarks/bench-perf.mjs "<label>" <path-to-dist/server.js> <vault-path> [out.json]`
+
+Spawns `dist/server.js <vault> --read-only` over stdio: 8 cold connect cycles, then warm per-tool iterations (`tools/list`, `get_notes_info`, `get_vault_stats`, `list_all_tags`, `search_notes`), reporting mean/median/p95/min/max in ms.
+
+## MCP v2 compatibility benchmarks (archived)
+
+Results archived in `docs/mcp-v2-benchmarks.md`.
 
 Usage: `node <script> "<label>" <path-to-dist/server.js> <out.json>`
 

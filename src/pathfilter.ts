@@ -19,19 +19,10 @@ export class PathFilter {
   private allowedExtensions: string[];
 
   constructor(config?: Partial<PathFilterConfig>) {
-    this.ignoredPatterns = [
-      '.obsidian',
-      '.obsidian/**',
-      '.git',
-      '.git/**',
-      '.trash',
-      '.trash/**',
-      'node_modules',
-      'node_modules/**',
-      '.DS_Store',
-      'Thumbs.db',
-      ...config?.ignoredPatterns || []
-    ];
+    // ponytail: default restricted paths (.obsidian, .git, .trash, node_modules,
+    // .DS_Store, Thumbs.db) are enforced in isIgnoredPath() via segment checks;
+    // duplicating them as regex globs cost ~10x per path check.
+    this.ignoredPatterns = config?.ignoredPatterns ? [...config.ignoredPatterns] : [];
 
     this.allowedExtensions = [
       '.md',
@@ -74,7 +65,12 @@ export class PathFilter {
     return normalizedPath
       .split('/')
       .filter(seg => seg !== '' && seg !== '.')
-      .map(seg => seg.replace(/[. ]+$/, ''))
+      .map(seg => {
+        // Linear trim of trailing dots and spaces (a /[. ]+$/ regex is quadratic).
+        let end = seg.length;
+        while (end > 0 && (seg[end - 1] === '.' || seg[end - 1] === ' ')) end--;
+        return seg.slice(0, end);
+      })
       .join('/');
   }
 
@@ -103,6 +99,19 @@ export class PathFilter {
     return true;
   }
 
+  /**
+   * Note tools act on files only, so the last path segment must carry an
+   * allowed note extension. isAllowed() lets extensionless names through
+   * because they may be folders ("LICENSE", "Makefile" would slip by).
+   */
+  isAllowedNote(path: string): boolean {
+    if (!this.isAllowed(path)) return false;
+    if (this.allowedExtensions.length === 0) return true;
+    const normalizedPath = path.replace(/\\/g, '/');
+    const lastSegment = (normalizedPath.split('/').pop() ?? '').toLowerCase();
+    return this.allowedExtensions.some(ext => lastSegment.endsWith(ext.toLowerCase()));
+  }
+
   isAllowedForListing(path: string): boolean {
     if (typeof path !== "string") {
       throw new Error("path is required and must be a string");
@@ -126,6 +135,9 @@ export class PathFilter {
     // like an allowed note extension (for example, `.secrets.md`).
     for (const segment of canonicalPath.split('/')) {
       if (
+        // A colon names an NTFS stream ("node_modules::$INDEX_ALLOCATION"
+        // opens node_modules) and is never valid in an Obsidian note name.
+        segment.includes(':') ||
         segment.startsWith('.') ||
         PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase())
       ) {

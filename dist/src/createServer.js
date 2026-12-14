@@ -34,6 +34,22 @@ function isExcluded(path, excludePaths) {
     const normalizedPath = normalizeSubtree(path);
     return excludePaths.some((excluded) => normalizedPath === excluded || normalizedPath.startsWith(`${excluded}/`));
 }
+function optionalPositiveInteger(value, name) {
+    if (value === undefined || value === null)
+        return undefined;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+        throw new Error(`${name} must be a positive integer`);
+    }
+    return value;
+}
+function optionalBoolean(value, name) {
+    if (value === undefined || value === null)
+        return undefined;
+    if (typeof value !== "boolean") {
+        throw new Error(`${name} must be a boolean`);
+    }
+    return value;
+}
 export function createServer(vaultPath, options = {}) {
     const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), readOnly = false, excludePaths = [], } = options;
     const defaultExcludePaths = mergeExcludePaths([], excludePaths);
@@ -184,7 +200,7 @@ export function createServer(vaultPath, options = {}) {
             },
             {
                 name: "get_notes_info",
-                description: "Get metadata for notes without reading full content",
+                description: "Get metadata for notes without reading full content. Returns one entry per requested path; a path that is missing or access-denied comes back as { path, error }",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -232,10 +248,12 @@ export function createServer(vaultPath, options = {}) {
             },
             {
                 name: "list_all_tags",
-                description: "List all tags across the vault with occurrence counts. Returns both frontmatter tags and inline #hashtags, deduplicated and sorted by frequency. Useful for discovering existing tags before creating or organizing notes.",
+                description: "List all tags across the vault with occurrence counts. Returns both frontmatter tags and inline #hashtags, deduplicated and sorted by frequency. Use limit and minCount to trim large vaults. Useful for discovering existing tags before creating or organizing notes.",
                 inputSchema: {
                     type: "object",
                     properties: {
+                        limit: { type: "integer", minimum: 1, description: "Return only the N most frequent tags (default: all)" },
+                        minCount: { type: "integer", minimum: 1, description: "Drop tags that occur fewer than this many times (default: 1). Applied before limit" },
                         prettyPrint: { type: "boolean", description: "Format JSON response with indentation (default: false)", default: false }
                     }
                 }
@@ -324,11 +342,12 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "patch_note": {
+                    const replaceAll = optionalBoolean(trimmedArgs.replaceAll, "replaceAll");
                     const result = await fileSystem.patchNote({
                         path: trimmedArgs.path,
                         oldString: trimmedArgs.oldString,
                         newString: trimmedArgs.newString,
-                        replaceAll: trimmedArgs.replaceAll
+                        ...(replaceAll !== undefined && { replaceAll })
                     });
                     return {
                         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -336,7 +355,7 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "list_directory": {
-                    const requestedPath = normalizeSubtree(trimmedArgs.path || "");
+                    const requestedPath = normalizeSubtree(fileSystem.normalizePath(trimmedArgs.path || ""));
                     if (isExcluded(requestedPath, defaultExcludePaths)) {
                         throw new Error(`Directory excluded by server configuration: ${requestedPath}`);
                     }
@@ -344,7 +363,7 @@ export function createServer(vaultPath, options = {}) {
                     const prefix = requestedPath ? `${requestedPath}/` : "";
                     const directories = listing.directories.filter((name) => !isExcluded(`${prefix}${name}`, defaultExcludePaths));
                     const files = listing.files.filter((name) => !isExcluded(`${prefix}${name}`, defaultExcludePaths));
-                    const indent = trimmedArgs.prettyPrint ? 2 : undefined;
+                    const indent = optionalBoolean(trimmedArgs.prettyPrint, "prettyPrint") ? 2 : undefined;
                     return {
                         content: [{ type: "text", text: JSON.stringify({ dirs: directories, files }, null, indent) }]
                     };
@@ -376,10 +395,11 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "move_note": {
+                    const overwrite = optionalBoolean(trimmedArgs.overwrite, "overwrite");
                     const result = await fileSystem.moveNote({
                         oldPath: trimmedArgs.oldPath,
                         newPath: trimmedArgs.newPath,
-                        overwrite: trimmedArgs.overwrite
+                        ...(overwrite !== undefined && { overwrite })
                     });
                     return {
                         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -387,12 +407,13 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "move_file": {
+                    const overwrite = optionalBoolean(trimmedArgs.overwrite, "overwrite");
                     const result = await fileSystem.moveFile({
                         oldPath: trimmedArgs.oldPath,
                         newPath: trimmedArgs.newPath,
                         confirmOldPath: trimmedArgs.confirmOldPath,
                         confirmNewPath: trimmedArgs.confirmNewPath,
-                        overwrite: trimmedArgs.overwrite
+                        ...(overwrite !== undefined && { overwrite })
                     });
                     return {
                         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -400,12 +421,14 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "read_multiple_notes": {
+                    const includeContent = optionalBoolean(trimmedArgs.includeContent, "includeContent");
+                    const includeFrontmatter = optionalBoolean(trimmedArgs.includeFrontmatter, "includeFrontmatter");
                     const result = await fileSystem.readMultipleNotes({
                         paths: trimmedArgs.paths,
-                        includeContent: trimmedArgs.includeContent,
-                        includeFrontmatter: trimmedArgs.includeFrontmatter
+                        ...(includeContent !== undefined && { includeContent }),
+                        ...(includeFrontmatter !== undefined && { includeFrontmatter })
                     });
-                    const indent = trimmedArgs.prettyPrint ? 2 : undefined;
+                    const indent = optionalBoolean(trimmedArgs.prettyPrint, "prettyPrint") ? 2 : undefined;
                     return {
                         content: [{ type: "text", text: JSON.stringify({ ok: result.successful, err: result.failed }, null, indent) }]
                     };
@@ -415,10 +438,11 @@ export function createServer(vaultPath, options = {}) {
                     if (!fm) {
                         throw new Error('frontmatter is required');
                     }
+                    const merge = optionalBoolean(trimmedArgs.merge, "merge");
                     await fileSystem.updateFrontmatter({
                         path: trimmedArgs.path,
                         frontmatter: fm,
-                        merge: trimmedArgs.merge
+                        ...(merge !== undefined && { merge })
                     });
                     return {
                         content: [{ type: "text", text: `Successfully updated frontmatter for: ${trimmedArgs.path}` }]
@@ -458,7 +482,10 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "list_all_tags": {
-                    const tags = await fileSystem.listAllTags();
+                    const tags = await fileSystem.listAllTags({
+                        limit: optionalPositiveInteger(trimmedArgs.limit, "limit"),
+                        minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount")
+                    });
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
                     return {
                         content: [{ type: "text", text: JSON.stringify(tags, null, indent) }]
@@ -518,7 +545,6 @@ function trimPaths(args) {
     }
     return trimmed;
 }
-
 const READ_ONLY_TOOLS = new Set([
     "read_note",
     "list_directory",

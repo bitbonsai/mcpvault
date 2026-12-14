@@ -353,6 +353,10 @@ describe("POST /api/subscribe", () => {
   describe("welcome email", () => {
     test("is awaited (tracked) before the response is sent, not fire-and-forget", async () => {
       let resolveSend: (() => void) | undefined;
+      let markSendStarted!: () => void;
+      const sendStartedPromise = new Promise<void>((resolve) => {
+        markSendStarted = resolve;
+      });
       let sendStarted = false;
       const createCalls: Array<{ audienceId: string; email: string }> = [];
 
@@ -366,6 +370,7 @@ describe("POST /api/subscribe", () => {
         emails: {
           send() {
             sendStarted = true;
+            markSendStarted();
             return new Promise((resolve) => {
               resolveSend = () => resolve({ error: null });
             });
@@ -383,8 +388,8 @@ describe("POST /api/subscribe", () => {
         }),
       );
 
-      // Give the handler a tick to reach (and block on) the email send.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Wait deterministically for the handler to reach (and block on) the email send.
+      await sendStartedPromise;
       expect(sendStarted).toBe(true);
 
       let settled = false;

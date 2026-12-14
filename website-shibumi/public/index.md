@@ -11,11 +11,18 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Announcement
 
-- MCPVault runs on [MCP v2](https://modelcontextprotocol.io/specification/latest), the latest MCP specification. Existing and new clients showed no material slowdown in [our benchmarks](https://mcpvault.org/benchmarks.md).
+- MCPVault is over 60% faster. 2.8× faster search, 2.9× faster tags, 4.2× faster stats. No index. See [benchmarks](https://mcpvault.org/benchmarks.md).
 - The [Obsidian skill](/skill.md) routes file operations to MCPVault, app actions to Obsidian CLI, and sync tasks to Git.
 
 ## Recent Updates
 
+- **v0.19.0 (December 2026):** Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits. ([#275](https://github.com/bitbonsai/mcpvault/issues/275))
+- **v0.18.9 (December 2026):** `list_all_tags` takes optional `limit` and `minCount` for large vaults. Obsidian links in tool results now open the note on macOS and Linux. ([#291](https://github.com/bitbonsai/mcpvault/issues/291), [#283](https://github.com/bitbonsai/mcpvault/issues/283), thanks [@bayamo](https://github.com/bayamo))
+- **v0.18.8 (December 2026):** Appends and frontmatter updates no longer pad untouched lists like `tags: [a, b]`. `get_notes_info` reports missing and denied paths instead of dropping them. ([#288](https://github.com/bitbonsai/mcpvault/issues/288), [#290](https://github.com/bitbonsai/mcpvault/issues/290), thanks [@bayamo](https://github.com/bayamo))
+- **v0.18.7 (December 2026):** `move_file` can no longer turn a non-note file into a note or a note into another file type. On Windows, short names like `GIT~1` and stream names can no longer reach restricted folders.
+- **v0.18.6 (December 2026):** Symlinks inside the vault can no longer reach `.git`, `.obsidian` or other restricted folders. Note tools now reject files without a note extension, such as `LICENSE` or `Makefile`.
+- **v0.18.5 (November 2026):** On Windows, note writes can no longer escape the vault through drive-qualified paths such as `C:/outside/note.md`. (thanks [@Szastak](https://github.com/Szastak))
+- **v0.18.4 (November 2026):** Absolute note paths now work when the vault is opened through a symlink. Reads no longer fail, and writes land in the right folder. ([#284](https://github.com/bitbonsai/mcpvault/pull/284))
 - **v0.18.3 (November 2026):** Note metadata now recognizes frontmatter in CRLF notes. LF behavior and note contents stay unchanged.
 - **v0.18.2 (October 2026):** CRLF notes keep their tags and line endings. JavaScript frontmatter is treated as note content and never executed. ([#163](https://github.com/bitbonsai/mcpvault/pull/163), thanks [@badigit](https://github.com/badigit))
 - **v0.18.1 (October 2026):** Safer note writes preserve in-vault symlinks and POSIX file modes. Updates queue per note within one server instance, and files are replaced atomically. ([#263](https://github.com/bitbonsai/mcpvault/pull/263), thanks [@ErycM](https://github.com/ErycM))
@@ -45,6 +52,17 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 - **v0.7.3:** Bug fix for folder detection with dots in names + dependency updates ([PR #15](https://github.com/bitbonsai/mcpvault/pull/15))
 - **v0.7.2:** Security hardening - TOCTOU fixes, regex injection prevention, comprehensive CI/CD ([PR #12](https://github.com/bitbonsai/mcpvault/pull/12))
 - [See full changelog](https://github.com/bitbonsai/mcpvault/blob/main/CHANGELOG.md)
+
+## Security
+
+Use v0.18.7 or later. These advisories are fixed:
+
+- [GHSA-2rq3-fph9-7r5q](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-2rq3-fph9-7r5q) (fixed in 0.18.7): `move_file` could rename a non-note file to a note, and on Windows, short and stream names could reach restricted folders.
+- [GHSA-mh7j-5mh9-pr4f](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-mh7j-5mh9-pr4f) (fixed in 0.18.6): A symlink inside the vault could reach `.git` and `.obsidian`.
+- [GHSA-6p6m-m29v-3gc6](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-6p6m-m29v-3gc6) (fixed in 0.18.6): Files without a note extension passed the note allowlist.
+- [GHSA-rm42-xq32-mp8x](https://github.com/bitbonsai/mcpvault/security/advisories/GHSA-rm42-xq32-mp8x) (fixed in 0.18.5): On Windows, a drive-qualified path could write outside the vault (thanks [@Szastak](https://github.com/Szastak)).
+
+Found a problem? Report it privately through [GitHub private vulnerability reporting](https://github.com/bitbonsai/mcpvault/security/advisories/new). See [all advisories](https://github.com/bitbonsai/mcpvault/security/advisories).
 
 ## Navigation
 

@@ -14,6 +14,12 @@ export declare class PathFilter {
      */
     private canonicalizeForMatch;
     isAllowed(path: string): boolean;
+    /**
+     * Note tools act on files only, so the last path segment must carry an
+     * allowed note extension. isAllowed() lets extensionless names through
+     * because they may be folders ("LICENSE", "Makefile" would slip by).
+     */
+    isAllowedNote(path: string): boolean;
     isAllowedForListing(path: string): boolean;
     private isIgnoredPath;
     private isFile;

@@ -161,6 +161,33 @@ test("default exclusions hide discovery results without blocking direct reads", 
   }
 });
 
+test("list_all_tags supports limit and minCount and rejects invalid values (#291)", async () => {
+  const { server, client } = await connectClient();
+  try {
+    await writeFile(join(testVaultPath, "a.md"), "# A\n#alpha #beta #gamma");
+    await writeFile(join(testVaultPath, "b.md"), "# B\n#alpha #beta");
+
+    const full = await client.callTool({ name: "list_all_tags", arguments: {} });
+    expect(JSON.parse((full.content as any)[0].text)).toEqual([
+      { tag: "alpha", count: 2 },
+      { tag: "beta", count: 2 },
+      { tag: "gamma", count: 1 }
+    ]);
+
+    const trimmed = await client.callTool({ name: "list_all_tags", arguments: { minCount: 2, limit: 1 } });
+    expect(JSON.parse((trimmed.content as any)[0].text)).toEqual([{ tag: "alpha", count: 2 }]);
+
+    for (const [key, value] of [["limit", 0], ["limit", 1.5], ["minCount", -1], ["minCount", "2"]] as const) {
+      const bad = await client.callTool({ name: "list_all_tags", arguments: { [key]: value } });
+      expect(bad.isError).toBe(true);
+      expect((bad.content as any)[0].text).toContain(`${key} must be a positive integer`);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("wiki_link returns isError on invalid syntax (backslash in parsed)", async () => {
   const { server, client } = await connectClient();
   try {
@@ -400,6 +427,41 @@ test("failed directory move_note is followed by list, read, and a valid move", a
     await server.close();
   }
 }, 10_000);
+
+test("rejects non-boolean flags and invalid destructive modes without mutating files", async () => {
+  await writeFile(join(testVaultPath, "source.md"), "src");
+  await writeFile(join(testVaultPath, "target.md"), "saved");
+
+  const { server, client } = await connectClient({ excludePaths: ["Archive"] });
+  try {
+    const badMove = await client.callTool({
+      name: "move_note",
+      arguments: { oldPath: "source.md", newPath: "target.md", overwrite: "false" } as any,
+    });
+    expect(badMove.isError).toBe(true);
+    expect(await readFile(join(testVaultPath, "target.md"), "utf8")).toBe("saved");
+    expect(await readFile(join(testVaultPath, "source.md"), "utf8")).toBe("src");
+
+    const badDelete = await client.callTool({
+      name: "delete_note",
+      arguments: { path: "target.md", confirmPath: "target.md", trashMode: "vault" } as any,
+    });
+    expect(badDelete.isError).toBe(true);
+    expect(await readFile(join(testVaultPath, "target.md"), "utf8")).toBe("saved");
+
+    await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+    await writeFile(join(testVaultPath, "Archive/old.md"), "old");
+    const absExcluded = await client.callTool({
+      name: "list_directory",
+      arguments: { path: join(testVaultPath, "Archive") },
+    });
+    expect(absExcluded.isError).toBe(true);
+    expect((absExcluded.content as any)[0].text).toContain("excluded by server configuration");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
 
 test("MCP tool annotations classify every tool through the public client API", async () => {
   const { server, client } = await connectClient();

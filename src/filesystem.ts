@@ -1,13 +1,27 @@
-import { join, resolve, relative, dirname } from 'path';
+import { join, resolve, relative, dirname, extname, isAbsolute, sep } from 'path';
 import { homedir } from 'os';
-import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile } from 'node:fs/promises';
+import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, realpathSync } from 'node:fs';
 import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
-import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
+import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, NoteInfoError, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
+
+/**
+ * True when `target` is `vault` or sits inside it. A cross-drive target on
+ * Windows makes `relative()` return an absolute path ("D:\\x"), which a plain
+ * `startsWith('..')` check misses. `pathImpl` lets tests pass `path.win32`.
+ */
+export function isInsideVault(
+  vault: string,
+  target: string,
+  pathImpl: { relative: typeof relative; isAbsolute: typeof isAbsolute; sep: string } = { relative, isAbsolute, sep },
+): boolean {
+  const rel = pathImpl.relative(vault, target);
+  return rel !== '..' && !rel.startsWith('..' + pathImpl.sep) && !pathImpl.isAbsolute(rel);
+}
 
 /**
  * Map a filesystem write failure to a clear, accurate Error.
@@ -55,11 +69,40 @@ function stripAtxClosingSequence(text: string): string {
   return text;
 }
 
+const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
+const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
+const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
+const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+
+function extractFrontmatterTags(frontmatter: Record<string, any> | undefined): string[] {
+  const raw = frontmatter?.tags;
+  if (Array.isArray(raw)) {
+    return raw.filter((t): t is string => typeof t === 'string' && t.trim() !== '').map(t => t.trim());
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    return [raw.trim()];
+  }
+  return [];
+}
+
+function extractInlineTags(content: string): string[] {
+  const tags: string[] = [];
+  INLINE_TAG_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_TAG_REGEX.exec(content)) !== null) {
+    tags.push(match[1]!);
+  }
+  return tags;
+}
+
 export class FileSystemService {
   private frontmatterHandler: FrontmatterHandler;
   private pathFilter: PathFilter;
   // shortcut: instance-local locks only, add cross-process coordination if shared-vault writers need it.
   private writeChains = new Map<string, Promise<void>>();
+  // The vault path as the user wrote it, resolved but not through symlinks.
+  // Absolute paths built from it must still be recognized as inside the vault.
+  private lexicalVaultPath: string;
 
   constructor(
     private vaultPath: string,
@@ -67,8 +110,11 @@ export class FileSystemService {
     frontmatterHandler?: FrontmatterHandler
   ) {
     const resolved = resolve(vaultPath);
+    this.lexicalVaultPath = resolved;
     try {
-      this.vaultPath = realpathSync(resolved);
+      // native returns the on-disk name (case, Unicode folding, Windows 8.3
+      // short names expanded), matching what resolvePath compares against.
+      this.vaultPath = realpathSync.native(resolved);
     } catch {
       // Vault path doesn't exist yet or is inaccessible; fall back to lexical resolution
       this.vaultPath = resolved;
@@ -82,7 +128,7 @@ export class FileSystemService {
    * and the vault path prefix when a caller accidentally passes an absolute path
    * (e.g. "/Users/me/vault/wiki/note.md" instead of "wiki/note.md").
    */
-  private normalizePath(inputPath: string): string {
+  normalizePath(inputPath: string): string {
     if (!inputPath) return '';
     let p = inputPath.trim();
     // Expand ~ to home directory so "~/vault/note.md" can be matched
@@ -91,27 +137,37 @@ export class FileSystemService {
     }
     // Normalize path separators for cross-platform comparison (Windows backslashes)
     const normalized = p.replace(/\\/g, '/');
-    const vaultPrefix = this.vaultPath.replace(/\\/g, '/');
     // Strip vault path prefix before stripping leading slash, so absolute paths
-    // like "/Users/me/vault/wiki/note.md" are handled correctly.
-    if (normalized.startsWith(vaultPrefix + '/')) {
-      p = normalized.slice(vaultPrefix.length + 1);
-    } else if (normalized === vaultPrefix) {
-      p = '';
-    } else if (p.startsWith('/')) {
-      p = p.slice(1);
+    // like "/Users/me/vault/wiki/note.md" are handled correctly. Check both the
+    // real path and the path as given, which differ when the vault or one of
+    // its parents is a symlink (e.g. /var -> /private/var on macOS).
+    for (const vault of [this.vaultPath, this.lexicalVaultPath]) {
+      // Drop a trailing separator (e.g. Windows drive root "Z:/" or POSIX "/").
+      const raw = vault.replace(/\\/g, '/');
+      const vaultPrefix = raw.endsWith('/') ? raw.slice(0, -1) : raw;
+      if (normalized.startsWith(vaultPrefix + '/')) {
+        return normalized.slice(vaultPrefix.length + 1);
+      }
+      if (normalized === vaultPrefix) {
+        return '';
+      }
     }
-    return p;
+    return p.startsWith('/') ? p.slice(1) : p;
   }
 
   private resolvePath(relativePath: string, followSymlinks = false): string {
     const normalizedPath = this.normalizePath(relativePath);
 
+    // A drive-qualified or still-absolute path ("C:/outside/x.md") is not
+    // vault-relative; joining it would nest the drive inside the vault path.
+    if (/^[a-zA-Z]:/.test(normalizedPath) || isAbsolute(normalizedPath)) {
+      throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
+    }
+
     const fullPath = resolve(join(this.vaultPath, normalizedPath));
 
     // Security check: ensure path is within vault (lexical)
-    const relativeToVault = relative(this.vaultPath, fullPath);
-    if (relativeToVault.startsWith('..')) {
+    if (!isInsideVault(this.vaultPath, fullPath)) {
       throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
     }
 
@@ -119,16 +175,35 @@ export class FileSystemService {
     let candidate = fullPath;
     while (true) {
       try {
-        const realPath = realpathSync(candidate);
-        if (relative(this.vaultPath, realPath).startsWith('..')) {
+        // The JS realpathSync keeps names as typed: on Windows GIT~1 stays GIT~1
+        // instead of .git, and on macOS node_moduleſ stays as typed though APFS
+        // opens node_modules. native returns the on-disk name the deny-list needs.
+        const realPath = realpathSync.native(candidate);
+        if (!isInsideVault(this.vaultPath, realPath)) {
           throw new Error(`Symlink target is outside vault: ${relativePath}. Symbolic links must resolve to a path within the vault directory.`);
         }
+        // Apply the deny-list to the real target too, so an in-vault alias
+        // (e.g. gitlink -> .git) cannot reach restricted paths.
+        const target = resolve(realPath, relative(candidate, fullPath));
+        const targetRelative = relative(this.vaultPath, target);
         if (followSymlinks) {
-          const target = resolve(realPath, relative(candidate, fullPath));
-          if (!this.pathFilter.isAllowed(relative(this.vaultPath, target))) {
+          if (!isInsideVault(this.vaultPath, target)) {
+            throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
+          }
+          if (!this.pathFilter.isAllowedNote(targetRelative)) {
             throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
           }
           return target;
+        }
+        // A restricted lexical path is left to the caller's own check and message.
+        // A note alias (a.md -> LICENSE) must also land on a note.
+        if (
+          targetRelative &&
+          this.pathFilter.isAllowedForListing(normalizedPath) &&
+          (!this.pathFilter.isAllowedForListing(targetRelative) ||
+            (this.pathFilter.isAllowedNote(normalizedPath) && !this.pathFilter.isAllowedNote(targetRelative)))
+        ) {
+          throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
         }
         break;
       } catch (err: unknown) {
@@ -208,6 +283,14 @@ export class FileSystemService {
     }
   }
 
+  private async isExistingDirectory(fullPath: string): Promise<boolean> {
+    try {
+      return (await stat(fullPath)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   async readNote(path: string): Promise<ParsedNote> {
     path = this.normalizePath(path);
     const fullPath = this.resolvePath(path);
@@ -220,6 +303,10 @@ export class FileSystemService {
     const isDir = await this.isDirectory(path);
     if (isDir) {
       throw new Error(`Cannot read directory as file: ${path}. Use list_directory tool instead.`);
+    }
+
+    if (!this.pathFilter.isAllowedNote(path)) {
+      throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
     }
 
     try {
@@ -245,7 +332,11 @@ export class FileSystemService {
     const { content, frontmatter, mode = 'overwrite' } = params;
     const path = this.normalizePath(params.path);
 
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!VALID_WRITE_MODES.has(mode)) {
+      throw new Error(`Invalid write mode: ${String(mode)}. Must be 'overwrite', 'append', or 'prepend'.`);
+    }
+
+    if (!this.pathFilter.isAllowedNote(path)) {
       throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
     }
 
@@ -274,10 +365,10 @@ export class FileSystemService {
             ? this.frontmatterHandler.stringify(frontmatter, content)
             : content;
         } else {
-          // For append/prepend, we need to read existing content
-          let existingNote: ParsedNote;
+          // For append/prepend, read existing raw bytes so untouched frontmatter/BOM stays intact
+          let existingRaw: string | undefined;
           try {
-            existingNote = this.frontmatterHandler.parse(await readFile(fullPath, 'utf-8'));
+            existingRaw = await readFile(fullPath, 'utf-8');
           } catch (error) {
             if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
             // File doesn't exist, treat as overwrite
@@ -286,28 +377,38 @@ export class FileSystemService {
               : content;
           }
 
-          if (existingNote!) {
-            // Merge frontmatter if provided
-            const mergedFrontmatter = frontmatter
-              ? { ...existingNote.frontmatter, ...frontmatter }
-              : existingNote.frontmatter;
-
-            const mergedContent = mode === 'append'
-              ? existingNote.content + content
-              : content + existingNote.content;
-
-            if (existingNote.matter && existingNote.matter.trim() !== '') {
-              // Preserve raw formatting for unmodified fields by only applying explicit updates
-              finalContent = this.frontmatterHandler.preserveStringify(
-                existingNote.matter,
-                frontmatter || {},
-                mergedContent
-              );
+          if (existingRaw !== undefined) {
+            if (!frontmatter && mode === 'append') {
+              finalContent = existingRaw + content;
             } else {
-              finalContent = this.frontmatterHandler.stringify(
-                mergedFrontmatter,
-                mergedContent
-              );
+              const existingNote = this.frontmatterHandler.parse(existingRaw);
+              if (!frontmatter && mode === 'prepend' && existingRaw.endsWith(existingNote.content)) {
+                const header = existingRaw.slice(0, existingRaw.length - existingNote.content.length);
+                finalContent = header + content + existingNote.content;
+              } else {
+                // Merge frontmatter if provided
+                const mergedFrontmatter = frontmatter
+                  ? { ...existingNote.frontmatter, ...frontmatter }
+                  : existingNote.frontmatter;
+
+                const mergedContent = mode === 'append'
+                  ? existingNote.content + content
+                  : content + existingNote.content;
+
+                if (existingNote.matter && existingNote.matter.trim() !== '') {
+                  // Preserve raw formatting for unmodified fields by only applying explicit updates
+                  finalContent = this.frontmatterHandler.preserveStringify(
+                    existingNote.matter,
+                    frontmatter || {},
+                    mergedContent
+                  );
+                } else {
+                  finalContent = this.frontmatterHandler.stringify(
+                    mergedFrontmatter,
+                    mergedContent
+                  );
+                }
+              }
             }
           }
         }
@@ -323,7 +424,7 @@ export class FileSystemService {
     const { oldString, newString, replaceAll = false } = params;
     const path = this.normalizePath(params.path);
 
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!this.pathFilter.isAllowedNote(path)) {
       return {
         success: false,
         path,
@@ -433,10 +534,13 @@ export class FileSystemService {
           // Follow symlinks that resolve inside the vault
           try {
             const entryFullPath = join(fullPath, entry.name);
-            const realPath = realpathSync(entryFullPath);
-            const realRelative = relative(this.vaultPath, realPath);
-            if (realRelative.startsWith('..')) {
+            const realPath = realpathSync.native(entryFullPath);
+            if (!isInsideVault(this.vaultPath, realPath)) {
               continue; // Symlink target outside vault, skip silently
+            }
+            const realRelative = relative(this.vaultPath, realPath);
+            if (realRelative && !this.pathFilter.isAllowedForListing(realRelative)) {
+              continue; // Symlink target is restricted (e.g. .git), skip silently
             }
             const targetStat = await stat(entryFullPath);
             if (targetStat.isDirectory()) {
@@ -511,6 +615,14 @@ export class FileSystemService {
     const path = this.normalizePath(params.path);
     const confirmPath = this.normalizePath(params.confirmPath);
 
+    if (!VALID_TRASH_MODES.has(trashMode)) {
+      return {
+        success: false,
+        path,
+        message: `Invalid trashMode: ${String(trashMode)}. Must be 'none', 'local', or 'system'.`
+      };
+    }
+
     // Confirmation check - paths must match exactly
     if (path !== confirmPath) {
       return {
@@ -541,22 +653,36 @@ export class FileSystemService {
         };
       }
 
+      if (!this.pathFilter.isAllowedNote(path)) {
+        return {
+          success: false,
+          path: path,
+          message: `Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`
+        };
+      }
+
       if (trashMode === 'local') {
         const trashDir = join(this.vaultPath, '.trash');
-        const trashPath = join(trashDir, path);
+        const trashPath = resolve(trashDir, path);
+        if (!isInsideVault(trashDir, trashPath)) {
+          return {
+            success: false,
+            path: path,
+            message: `Access denied: ${path}. Trash destination must stay within .trash.`
+          };
+        }
 
         // Ensure trash directory exists
         await mkdir(dirname(trashPath), { recursive: true });
 
-        // Handle collisions by appending a timestamp
+        // Handle collisions by appending a timestamp while preserving any note extension
         let finalTrashPath = trashPath;
         try {
           await access(finalTrashPath, constants.F_OK);
           const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-          const ext = path.endsWith('.md') ? '.md' : '';
+          const ext = extname(path);
           const base = ext ? path.slice(0, -ext.length) : path;
-          const collidedPath = `${base}-${timestamp}${ext}`;
-          finalTrashPath = join(trashDir, collidedPath);
+          finalTrashPath = resolve(trashDir, `${base}-${timestamp}${ext}`);
         } catch {
           // File does not exist in trash, no collision
         }
@@ -639,6 +765,18 @@ export class FileSystemService {
     const oldFullPath = this.resolvePath(oldPath);
     const newFullPath = this.resolvePath(newPath);
 
+    // Directories fall through to the directory errors below.
+    for (const [path, fullPath] of [[oldPath, oldFullPath], [newPath, newFullPath]] as const) {
+      if (!this.pathFilter.isAllowedNote(path) && !(await this.isExistingDirectory(fullPath))) {
+        return {
+          success: false,
+          oldPath,
+          newPath,
+          message: `Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`
+        };
+      }
+    }
+
     if (oldFullPath === newFullPath) {
       return {
         success: false,
@@ -719,6 +857,13 @@ export class FileSystemService {
         throw error;
       }
 
+      try {
+        const sourceMode = (await stat(oldFullPath)).mode & 0o777;
+        await chmod(newFullPath, sourceMode);
+      } catch {
+        // Best effort on non-POSIX filesystems
+      }
+
       // Delete the source file
       await unlink(oldFullPath);
 
@@ -773,8 +918,28 @@ export class FileSystemService {
       };
     }
 
+    // A rename must not turn a non-note (LICENSE, credentials.json) into a
+    // readable note, or a written note into a non-note (run.sh).
+    if (this.pathFilter.isAllowedNote(oldPath) !== this.pathFilter.isAllowedNote(newPath)) {
+      return {
+        success: false,
+        oldPath,
+        newPath,
+        message: `Access denied: ${oldPath} -> ${newPath}. move_file cannot move a note to a non-note path or a non-note file to a note path.`
+      };
+    }
+
     const oldFullPath = this.resolvePath(oldPath);
     const newFullPath = this.resolvePath(newPath);
+
+    if (oldFullPath === newFullPath) {
+      return {
+        success: false,
+        oldPath,
+        newPath,
+        message: `Source and target paths are the same: ${oldPath}. Please provide a different target path.`
+      };
+    }
 
     try {
       const sourceStat = await stat(oldFullPath);
@@ -804,51 +969,62 @@ export class FileSystemService {
     }
 
     try {
-      if (!overwrite) {
-        try {
-          await access(newFullPath, constants.F_OK);
-          return {
-            success: false,
-            oldPath,
-            newPath,
-            message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
-          };
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
-            throw error;
-          }
-        }
-      }
-
       await mkdir(dirname(newFullPath), { recursive: true });
+
+      if (await this.isExistingDirectory(newFullPath)) {
+        return {
+          success: false,
+          oldPath,
+          newPath,
+          message: `Target path is a directory: ${newPath}. Please provide a file path.`
+        };
+      }
 
       if (overwrite) {
         try {
-          const targetStat = await stat(newFullPath);
-          if (targetStat.isDirectory()) {
+          await rename(oldFullPath, newFullPath);
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
+            await copyFile(oldFullPath, newFullPath);
+            await unlink(oldFullPath);
+          } else {
+            throw error;
+          }
+        }
+      } else {
+        // Atomic no-overwrite move: hard link fails with EEXIST if target exists;
+        // fall back to COPYFILE_EXCL when hard links aren't supported or cross-device.
+        try {
+          await link(oldFullPath, newFullPath);
+          await unlink(oldFullPath);
+        } catch (error) {
+          const code = error instanceof Error && 'code' in error ? error.code : undefined;
+          if (code === 'EEXIST') {
             return {
               success: false,
               oldPath,
               newPath,
-              message: `Target path is a directory: ${newPath}. Please provide a file path.`
+              message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
             };
           }
-          await unlink(newFullPath);
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+          if (code === 'EXDEV' || code === 'EPERM' || code === 'ENOTSUP' || code === 'ENOSYS') {
+            try {
+              await copyFile(oldFullPath, newFullPath, constants.COPYFILE_EXCL);
+              await unlink(oldFullPath);
+            } catch (copyErr) {
+              if (copyErr instanceof Error && 'code' in copyErr && copyErr.code === 'EEXIST') {
+                return {
+                  success: false,
+                  oldPath,
+                  newPath,
+                  message: `Target file already exists: ${newPath}. Use overwrite=true to replace it.`
+                };
+              }
+              throw copyErr;
+            }
+          } else {
             throw error;
           }
-        }
-      }
-
-      try {
-        await rename(oldFullPath, newFullPath);
-      } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
-          await copyFile(oldFullPath, newFullPath);
-          await unlink(oldFullPath);
-        } else {
-          throw error;
         }
       }
 
@@ -878,7 +1054,7 @@ export class FileSystemService {
     const results = await Promise.allSettled(
       paths.map(async (rawPath) => {
         const path = this.normalizePath(rawPath);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
           throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
 
@@ -921,7 +1097,7 @@ export class FileSystemService {
     const { frontmatter, merge = true } = params;
     const path = this.normalizePath(params.path);
 
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!this.pathFilter.isAllowedNote(path)) {
       throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
     }
 
@@ -942,19 +1118,19 @@ export class FileSystemService {
     });
   }
 
-  async getNotesInfo(paths: string[]): Promise<NoteInfo[]> {
+  async getNotesInfo(paths: string[]): Promise<Array<NoteInfo | NoteInfoError>> {
     const results = await Promise.allSettled(
       paths.map(async (rawPath): Promise<NoteInfo> => {
         const path = this.normalizePath(rawPath);
-        if (!this.pathFilter.isAllowed(path)) {
+        if (!this.pathFilter.isAllowedNote(path)) {
           throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
         }
 
         const fullPath = this.resolvePath(path);
 
-        let stats;
+        let handle;
         try {
-          stats = await stat(fullPath);
+          handle = await open(fullPath, 'r');
         } catch (error) {
           if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
             throw new Error(`File not found: ${path}`);
@@ -962,13 +1138,21 @@ export class FileSystemService {
           throw error;
         }
 
-        const size = stats.size;
-        const lastModified = stats.mtime.getTime();
-
-        // Quick check for frontmatter without reading full content
-        const file = await readFile(fullPath, 'utf-8');
-        const firstChunk = file.slice(0, 100);
-        const hasFrontmatter = /^---\r?\n/.test(firstChunk);
+        let size: number;
+        let lastModified: number;
+        let firstChunk = '';
+        try {
+          // Stat and prefix-read on the same file descriptor (no TOCTOU, no full-file load)
+          const stats = await handle.stat();
+          size = stats.size;
+          lastModified = stats.mtime.getTime();
+          const buf = Buffer.alloc(16);
+          const { bytesRead } = await handle.read(buf, 0, 16, 0);
+          firstChunk = buf.subarray(0, bytesRead).toString('utf-8');
+        } finally {
+          await handle.close();
+        }
+        const hasFrontmatter = /^\ufeff?---\r?\n/.test(firstChunk);
 
         return {
           path,
@@ -980,17 +1164,32 @@ export class FileSystemService {
       })
     );
 
-    // Return only successful results, filter out failed ones
-    return results
-      .filter((result): result is PromiseFulfilledResult<NoteInfo> => result.status === 'fulfilled')
-      .map(result => result.value);
+    // Keep request order; failed paths become { path, error } entries
+    return results.map((result, index) =>
+      result.status === 'fulfilled'
+        ? result.value
+        : {
+            path: paths[index] || '',
+            error: result.reason instanceof Error ? result.reason.message : 'Unknown error'
+          }
+    );
   }
 
   async manageTags(params: TagManagementParams): Promise<TagManagementResult> {
     const { operation, tags = [] } = params;
     const path = this.normalizePath(params.path);
 
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!VALID_TAG_OPERATIONS.has(operation)) {
+      return {
+        path,
+        operation,
+        tags: [],
+        success: false,
+        message: `Invalid tag operation: ${String(operation)}. Must be 'add', 'remove', or 'list'.`
+      };
+    }
+
+    if (!this.pathFilter.isAllowedNote(path)) {
       return {
         path,
         operation,
@@ -1003,32 +1202,20 @@ export class FileSystemService {
     try {
       return await this.withPathLock(path, async (fullPath) => {
         const note = await this.readNote(fullPath);
-        let currentTags: string[] = [];
-
-        // Extract tags from frontmatter
-        if (note.frontmatter.tags) {
-          if (Array.isArray(note.frontmatter.tags)) {
-            currentTags = note.frontmatter.tags;
-          } else if (typeof note.frontmatter.tags === 'string') {
-            currentTags = [note.frontmatter.tags];
-          }
-        }
-
-        // Also extract inline tags from content
-        const inlineTagMatches = note.content.match(/#[a-zA-Z0-9_-]+/g) || [];
-        const inlineTags = inlineTagMatches.map(tag => tag.slice(1)); // Remove #
-        currentTags = [...new Set([...currentTags, ...inlineTags])]; // Deduplicate
+        const fmTags = extractFrontmatterTags(note.frontmatter);
 
         if (operation === 'list') {
+          const allTags = [...new Set([...fmTags, ...extractInlineTags(note.content)])];
           return {
             path,
             operation,
-            tags: currentTags,
+            tags: allTags,
             success: true
           };
         }
 
-        let newTags = [...currentTags];
+        // Mutations only touch frontmatter tags; inline #tags in the body stay untouched (#275).
+        let newTags = [...fmTags];
 
         if (operation === 'add') {
           for (const tag of tags) {
@@ -1124,17 +1311,14 @@ export class FileSystemService {
           ? `${relativePath}/${entry.name}`
           : entry.name;
 
-        if (!this.pathFilter.isAllowed(entryRelativePath)) {
-          continue;
-        }
-
         if (entry.isDirectory()) {
-          if (!this.pathFilter.isAllowed(`${entryRelativePath}/test.md`)) {
+          if (!this.pathFilter.isAllowedForListing(entryRelativePath)) {
             continue;
           }
           await scan(join(dirPath, entry.name), entryRelativePath);
         } else if (
           entry.isFile() &&
+          this.pathFilter.isAllowedNote(entryRelativePath) &&
           (isPathQualified
             ? entryRelativePath === normalizedName
             : entry.name === normalizedName)
@@ -1159,7 +1343,7 @@ export class FileSystemService {
 
   async getNoteOutline(path: string): Promise<NoteHeading[]> {
     path = this.normalizePath(path);
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!this.pathFilter.isAllowedNote(path)) {
       throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
     }
     const fullPath = this.resolvePath(path);
@@ -1240,7 +1424,7 @@ export class FileSystemService {
 
   async readNoteLines(params: ReadNoteLinesParams): Promise<string> {
     const path = this.normalizePath(params.path);
-    if (!this.pathFilter.isAllowed(path)) {
+    if (!this.pathFilter.isAllowedNote(path)) {
       throw new Error(`Access denied: ${path}. This path is restricted (system files like .obsidian, .git, and dotfiles are not accessible).`);
     }
     const fullPath = this.resolvePath(path);
@@ -1256,69 +1440,13 @@ export class FileSystemService {
   }
 
   async getVaultStats(recentCount: number = 5): Promise<VaultStats> {
-    let totalNotes = 0;
     let totalFolders = 0;
     let totalSize = 0;
-    const recentFiles: Array<{ path: string; modified: number }> = [];
+    const noteFiles: Array<{ fullPath: string; relativePath: string }> = [];
 
     const scanDirectory = async (dirPath: string, relativePath: string = ''): Promise<void> => {
       const entries = await readdir(dirPath, { withFileTypes: true });
-
-      for (const entry of entries) {
-        const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
-        const fullEntryPath = join(dirPath, entry.name);
-
-        if (entry.isDirectory()) {
-          if (!this.pathFilter.isAllowedForListing(entryRelativePath)) {
-            continue;
-          }
-          totalFolders++;
-          await scanDirectory(fullEntryPath, entryRelativePath);
-        } else if (entry.isFile()) {
-          if (!this.pathFilter.isAllowed(entryRelativePath)) {
-            continue;
-          }
-
-          totalNotes++;
-          const stats = await stat(fullEntryPath);
-          totalSize += stats.size;
-
-          // Track recent files
-          const fileInfo = { path: entryRelativePath, modified: stats.mtime.getTime() };
-
-          // Insert in sorted order (most recent first)
-          const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
-          if (insertIndex === -1) {
-            if (recentFiles.length < recentCount) {
-              recentFiles.push(fileInfo);
-            }
-          } else {
-            recentFiles.splice(insertIndex, 0, fileInfo);
-            if (recentFiles.length > recentCount) {
-              recentFiles.pop();
-            }
-          }
-        }
-      }
-    };
-
-    await scanDirectory(this.vaultPath);
-
-    return {
-      totalNotes,
-      totalFolders,
-      totalSize,
-      recentlyModified: recentFiles
-    };
-  }
-
-  async listAllTags(): Promise<Array<{ tag: string; count: number }>> {
-    const tagCounts = new Map<string, number>();
-
-    const inlineTagRegex = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
-
-    const scanDirectory = async (dirPath: string, relativePath: string = ''): Promise<void> => {
-      const entries = await readdir(dirPath, { withFileTypes: true });
+      const subDirs: Promise<void>[] = [];
 
       for (const entry of entries) {
         const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
@@ -1326,40 +1454,101 @@ export class FileSystemService {
 
         if (entry.isDirectory()) {
           if (!this.pathFilter.isAllowedForListing(entryRelativePath)) continue;
-          await scanDirectory(fullEntryPath, entryRelativePath);
-        } else if (entry.isFile() && this.pathFilter.isAllowed(entryRelativePath)) {
-          try {
-            const content = await readFile(fullEntryPath, 'utf-8');
-            const parsed = this.frontmatterHandler.parse(content);
-
-            // Frontmatter tags
-            const fmTags = parsed.frontmatter?.tags;
-            if (Array.isArray(fmTags)) {
-              for (const tag of fmTags) {
-                if (typeof tag === 'string' && tag.trim()) {
-                  const normalized = tag.trim().toLowerCase();
-                  tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
-                }
-              }
-            }
-
-            // Inline #tags from body content
-            let match;
-            while ((match = inlineTagRegex.exec(parsed.content)) !== null) {
-              const normalized = match[1]!.toLowerCase();
-              tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
-            }
-          } catch {
-            // Skip files that can't be read
-          }
+          totalFolders++;
+          subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
+        } else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+          noteFiles.push({ fullPath: fullEntryPath, relativePath: entryRelativePath });
         }
       }
+
+      if (subDirs.length > 0) await Promise.all(subDirs);
     };
 
     await scanDirectory(this.vaultPath);
 
-    return Array.from(tagCounts.entries())
+    const recentFiles: Array<{ path: string; modified: number }> = [];
+    const BATCH_SIZE = 32;
+    for (let i = 0; i < noteFiles.length; i += BATCH_SIZE) {
+      const batch = noteFiles.slice(i, i + BATCH_SIZE);
+      const statsList = await Promise.all(batch.map(f => stat(f.fullPath)));
+      for (let j = 0; j < batch.length; j++) {
+        const stats = statsList[j]!;
+        totalSize += stats.size;
+        const fileInfo = { path: batch[j]!.relativePath, modified: stats.mtime.getTime() };
+        const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
+        if (insertIndex === -1) {
+          if (recentFiles.length < recentCount) recentFiles.push(fileInfo);
+        } else {
+          recentFiles.splice(insertIndex, 0, fileInfo);
+          if (recentFiles.length > recentCount) recentFiles.pop();
+        }
+      }
+    }
+
+    return {
+      totalNotes: noteFiles.length,
+      totalFolders,
+      totalSize,
+      recentlyModified: recentFiles
+    };
+  }
+
+  async listAllTags(options: { limit?: number | undefined; minCount?: number | undefined } = {}): Promise<Array<{ tag: string; count: number }>> {
+    const tagCounts = new Map<string, number>();
+    const notePaths: string[] = [];
+
+    const scanDirectory = async (dirPath: string, relativePath: string = ''): Promise<void> => {
+      const entries = await readdir(dirPath, { withFileTypes: true });
+      const subDirs: Promise<void>[] = [];
+
+      for (const entry of entries) {
+        const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        const fullEntryPath = join(dirPath, entry.name);
+
+        if (entry.isDirectory()) {
+          if (!this.pathFilter.isAllowedForListing(entryRelativePath)) continue;
+          subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
+        } else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+          notePaths.push(fullEntryPath);
+        }
+      }
+
+      if (subDirs.length > 0) await Promise.all(subDirs);
+    };
+
+    await scanDirectory(this.vaultPath);
+
+    const BATCH_SIZE = 32;
+    for (let i = 0; i < notePaths.length; i += BATCH_SIZE) {
+      const batch = notePaths.slice(i, i + BATCH_SIZE);
+      const contents = await Promise.all(batch.map(p => readFile(p, 'utf-8').catch(() => null)));
+
+      for (const content of contents) {
+        if (content === null) continue;
+        // Skip YAML parsing when the note has no frontmatter header.
+        const hasHeader = content.startsWith('---') || content.startsWith('\ufeff---');
+        let body = content;
+        if (hasHeader) {
+          const parsed = this.frontmatterHandler.parse(content);
+          for (const tag of extractFrontmatterTags(parsed.frontmatter)) {
+            const normalized = tag.toLowerCase();
+            tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
+          }
+          body = parsed.content;
+        }
+
+        for (const tag of extractInlineTags(body)) {
+          const normalized = tag.toLowerCase();
+          tagCounts.set(normalized, (tagCounts.get(normalized) || 0) + 1);
+        }
+      }
+    }
+
+    const { limit, minCount } = options;
+    const tags = Array.from(tagCounts.entries())
       .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .filter((t) => minCount === undefined || t.count >= minCount);
+    return limit === undefined ? tags : tags.slice(0, limit);
   }
 }

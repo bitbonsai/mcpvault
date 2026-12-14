@@ -1,14 +1,13 @@
 /**
- * Benchmark bar charts for the /benchmarks/ page. Ported from
- * website/src/components/BenchmarkCharts.astro.
+ * Benchmark bar charts for the /benchmarks/ page.
  *
  * Bars are server-rendered markup; the grow-in animation is added by the
  * `bench-reveal` client module (IntersectionObserver toggles `.in-view` on
  * each `.bench-card`), keeping the page free of inline scripts under CSP.
  *
- * Measured 2026-08-17 on macOS (Darwin 25.6), Node v26.7.0, against a real
- * vault (381 notes, 84 folders, 3.2 MB) over stdio in read-only mode.
- * Scripts: benchmarks/ in the repo root.
+ * Measured 2026-12-12 on Linux, Node v26.15.0, against a 2,001-note vault
+ * (50 folders, 2,000 notes + one 200 KB note) over stdio in read-only mode.
+ * Scripts: benchmarks/bench-perf.mjs in the repo root.
  */
 
 interface Stat {
@@ -27,48 +26,35 @@ interface Pairing {
 
 const PAIRINGS: Pairing[] = [
   {
-    name: "MCPVault today",
-    short: "today",
-    detail: "the current npm release, measured as a baseline",
-    coldStart: { median: 107.3, p95: 155.5, n: 8 },
+    name: "v0.18.9 (before)",
+    short: "v0.18.9",
+    detail: "sequential directory scans, regex path globs, full-file metadata reads",
+    coldStart: { median: 130.9, p95: 135.49, n: 8 },
     tools: {
-      "tools/list": { median: 0.15, p95: 0.28, n: 50 },
-      get_vault_stats: { median: 12.13, p95: 13.95, n: 50 },
-      read_note: { median: 0.46, p95: 0.84, n: 50 },
-      list_directory: { median: 0.45, p95: 0.66, n: 50 },
-      search_notes: { median: 85.53, p95: 107.44, n: 20 },
+      "tools/list": { median: 0.36, p95: 1.34, n: 50 },
+      get_notes_info: { median: 0.88, p95: 1.06, n: 50 },
+      get_vault_stats: { median: 46.88, p95: 49.57, n: 30 },
+      list_all_tags: { median: 89.06, p95: 106.42, n: 20 },
+      search_notes: { median: 43.88, p95: 46.52, n: 20 },
     },
   },
   {
-    name: "MCP v2 with today’s apps",
-    short: "MCP v2, today’s apps",
-    detail: "the MCP v2 build answering the apps you already use, unchanged (Claude Desktop, Cursor, and friends)",
-    coldStart: { median: 109.8, p95: 116.8, n: 8 },
+    name: "v0.19.0 (after)",
+    short: "v0.19.0",
+    detail: "batched I/O, pruned scans, segment path checks, 16-byte frontmatter peek",
+    coldStart: { median: 129.9, p95: 138.44, n: 8 },
     tools: {
-      "tools/list": { median: 0.14, p95: 0.28, n: 50 },
-      get_vault_stats: { median: 11.4, p95: 12.2, n: 50 },
-      read_note: { median: 0.43, p95: 0.58, n: 50 },
-      list_directory: { median: 0.43, p95: 0.49, n: 50 },
-      search_notes: { median: 84.33, p95: 86.4, n: 20 },
-    },
-  },
-  {
-    name: "MCP v2 with new apps",
-    short: "MCP v2, new apps",
-    detail: "the MCP v2 build with an app on the new SDK (2.0.0), how connections will look as the ecosystem updates",
-    coldStart: { median: 105.8, p95: 107.8, n: 8 },
-    tools: {
-      "tools/list": { median: 0.17, p95: 0.34, n: 50 },
-      get_vault_stats: { median: 11.66, p95: 12.33, n: 50 },
-      read_note: { median: 0.45, p95: 0.65, n: 50 },
-      list_directory: { median: 0.46, p95: 0.64, n: 50 },
-      search_notes: { median: 85.62, p95: 88.15, n: 20 },
+      "tools/list": { median: 0.39, p95: 1.29, n: 50 },
+      get_notes_info: { median: 0.43, p95: 0.71, n: 50 },
+      get_vault_stats: { median: 11.25, p95: 13.73, n: 30 },
+      list_all_tags: { median: 30.64, p95: 36.54, n: 20 },
+      search_notes: { median: 15.73, p95: 33.23, n: 20 },
     },
   },
 ];
 
 // Validated for CVD separation and 3:1 contrast on the #171717 card surface.
-const COLORS = ["#0891b2", "#8b5cf6", "#d97706"];
+const COLORS = ["#0891b2", "#8b5cf6"];
 const TOOLS = Object.keys(PAIRINGS[0]?.tools ?? {});
 
 // Round an axis limit up to a clean 1/1.2/1.5/2/2.5/5/10 step, e.g. 109.8 -> 120.

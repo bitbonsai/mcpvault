@@ -189,6 +189,10 @@ export class FrontmatterHandler {
 
       // Normalize only YAML; preserve the body's original bytes.
       const eol = rawMatter.includes('\r\n') ? '\r\n' : detectEol(content);
+      // No key changes: keep the raw frontmatter bytes (gray-matter leaves CRLF matter ending in \r).
+      if (!updates || Object.keys(updates).length === 0) {
+        return `---${rawMatter}\n---${eol}${content}`;
+      }
       const doc = parseDocument(toLf(rawMatter).trimStart());
       for (const [key, value] of Object.entries(updates)) {
         if (value === undefined) {
@@ -197,7 +201,7 @@ export class FrontmatterHandler {
           doc.set(key, value);
         }
       }
-      const yamlContent = applyEol(doc.toString(), eol);
+      const yamlContent = applyEol(doc.toString({ flowCollectionPadding: false }), eol);
       return `---${eol}${yamlContent}---${eol}${content}`;
     } catch (error) {
       throw new Error(`Failed to stringify frontmatter: ${error instanceof Error ? error.message : 'Unknown error'}`);
