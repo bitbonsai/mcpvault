@@ -341,4 +341,16 @@ describe("SearchService", () => {
       expect(fmHits[0]!.ln).toBe(2);
     });
   });
+
+  describe("vault path with a trailing separator (drive or share root, #281)", () => {
+    test("result paths keep their first character and pathPrefix still matches", async () => {
+      await mkdir(join(testVaultPath, "Resources"), { recursive: true });
+      await writeFile(join(testVaultPath, "Resources", "guide.md"), "kiwi fruit");
+      (searchService as any).vaultPath = (searchService as any).vaultPath + "/";
+      const all = await searchService.search({ query: "kiwi", limit: 5 });
+      expect(all.map(r => r.p)).toEqual(["Resources/guide.md"]);
+      const scoped = await searchService.search({ query: "kiwi", limit: 5, pathPrefix: "Resources" });
+      expect(scoped.map(r => r.p)).toEqual(["Resources/guide.md"]);
+    });
+  });
 });

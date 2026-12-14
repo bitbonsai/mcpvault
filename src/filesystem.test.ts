@@ -2818,3 +2818,22 @@ describe("data integrity and correctness regressions", () => {
     expect(await fileSystem.findPathForWikiLink("Diary")).toEqual(["2026.12/Diary.md"]);
   });
 });
+
+describe("vault path with a trailing separator (drive or share root, #281)", () => {
+  beforeEach(() => {
+    (fileSystem as any).vaultPath = (fileSystem as any).vaultPath + "/";
+  });
+
+  test("patchNote succeeds", async () => {
+    await writeFile(join(testVaultPath, "root-note.md"), "alpha line\n");
+    const result = await fileSystem.patchNote({ path: "root-note.md", oldString: "alpha", newString: "beta" });
+    expect(result.success).toBe(true);
+    expect(await readFile(join(testVaultPath, "root-note.md"), "utf-8")).toBe("beta line\n");
+  });
+
+  test("updateFrontmatter succeeds", async () => {
+    await writeFile(join(testVaultPath, "fm-note.md"), "body\n");
+    await fileSystem.updateFrontmatter({ path: "fm-note.md", frontmatter: { tested: true } });
+    expect(await readFile(join(testVaultPath, "fm-note.md"), "utf-8")).toContain("tested: true");
+  });
+});
