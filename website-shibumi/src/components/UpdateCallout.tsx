@@ -38,6 +38,17 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.19.0",
+    date: "December 2026",
+    body: (
+      <>
+        Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits (
+        <a href="https://github.com/bitbonsai/mcpvault/issues/275" target="_blank" rel="noopener noreferrer">#275</a>
+        ).
+      </>
+    ),
+  },
+  {
     version: "v0.18.9",
     date: "December 2026",
     body: (
@@ -583,7 +594,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.19.0</span>
+              Recent updates <span class="version-pill">v0.19.1</span>
             </h3>
             <button
               type="button"
@@ -609,8 +620,16 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.19.0 (December 2026):</span> Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits (
-            <a href="https://github.com/bitbonsai/mcpvault/issues/275" target="_blank" rel="noopener noreferrer">#275</a>
+            <span class="entry-version">v0.19.1 (December 2026):</span> All 18 tools now declare MCP annotations (
+            <a href="https://github.com/bitbonsai/mcpvault/pull/164" target="_blank" rel="noopener noreferrer">#164</a>
+            , thanks{" "}
+            <a href="https://github.com/badigit" target="_blank" rel="noopener noreferrer">@badigit</a>
+            ). Fixed Windows drive/share root vaults (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/281" target="_blank" rel="noopener noreferrer">#281</a>
+            , thanks{" "}
+            <a href="https://github.com/jordanbedford" target="_blank" rel="noopener noreferrer">@jordanbedford</a>
+            ) and rejected outside absolute paths (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/311" target="_blank" rel="noopener noreferrer">#311</a>
             ).
           </p>
 

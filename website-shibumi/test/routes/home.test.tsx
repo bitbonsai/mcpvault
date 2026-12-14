@@ -76,6 +76,8 @@ describe("GET / (HTML)", () => {
     expect(body).toContain(`<span class="version-pill">v${packageVersion}</span>`);
     for (const content of [body, markdown]) {
       expect(content).toContain(`v${packageVersion} (December 2026)`);
+      expect(content).toContain("All 18 tools now declare MCP annotations");
+      expect(content).toContain("v0.19.0 (December 2026)");
       expect(content).toContain("Over 60% faster vault scans");
       expect(content).toContain("v0.18.9 (December 2026)");
       expect(content).toContain("takes optional");
