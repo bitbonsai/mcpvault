@@ -77,14 +77,8 @@ export function Hero({ version }: HeroProps) {
             <a href="https://www.npmjs.com/package/@bitbonsai/mcpvault" target="_blank" rel="noopener noreferrer">
               <img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fmcpvault.org%2Fapi%2Fdownloads.json&style=flat&logo=npm&logoColor=white&color=9065ea&labelColor=262626" alt="npm downloads" loading="lazy" />
             </a>
-            <a href="https://github.com/sponsors/bitbonsai" target="_blank" rel="noopener noreferrer">
-              <img src="https://img.shields.io/github/sponsors/bitbonsai?style=flat&logo=github&logoColor=white&color=9065ea&labelColor=262626" alt="GitHub Sponsors" loading="lazy" />
-            </a>
             <a href="https://ko-fi.com/bitbonsai" target="_blank" rel="noopener noreferrer">
               <img src="https://img.shields.io/badge/Ko--fi-Support-9065ea?style=flat&logo=ko-fi&logoColor=white&labelColor=262626" alt="Ko-fi" loading="lazy" />
-            </a>
-            <a href="https://liberapay.com/bitbonsai/" target="_blank" rel="noopener noreferrer">
-              <img src="https://img.shields.io/badge/Liberapay-Weekly-9065ea?style=flat&logo=liberapay&logoColor=white&labelColor=262626" alt="Liberapay" loading="lazy" />
             </a>
           </div>
         </div>
