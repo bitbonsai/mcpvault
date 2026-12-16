@@ -32,7 +32,7 @@ mcpvault v${VERSION}
 Universal AI bridge for Obsidian vaults - connect any MCP-compatible assistant
 
 Usage:
-  npx @bitbonsai/mcpvault [vault-path] [--read-only[=true|false]] [--exclude <subtree>]...
+  npx @bitbonsai/mcpvault [vault-path] [--read-only[=true|false]] [--follow-symlinks[=true|false]] [--exclude <subtree>]...
 
 Arguments:
   [vault-path]    Optional path to your Obsidian vault directory
@@ -41,6 +41,7 @@ Arguments:
 Options:
   --version, -v   Show version number
   --help, -h      Show this help message
+  --follow-symlinks  Follow links to external notes and directories (default false)
   --read-only     Expose read tools only and reject all vault mutations
                   May be passed alone, with true/false, or as --read-only=true
   --exclude PATH  Hide a vault-relative subtree from search and directory listings
@@ -60,13 +61,13 @@ Examples:
 
 // Remove runtime options before joining trailing args, preserving support for
 // unquoted vault paths with spaces. When omitted, use the current directory.
-const { vaultPathArg, readOnly, excludePaths } = parseCliArgs(cliArgs);
+const { vaultPathArg, readOnly, excludePaths, followSymlinks } = parseCliArgs(cliArgs);
 const vaultPath = resolve(vaultPathArg || process.cwd());
 
 // Serve both the legacy handshake-based protocol and MCP 2026-07-28 from the
 // same process. The opening exchange selects the era for this connection.
 const serverHandle = serveStdio(
-  () => createServer(vaultPath, { version: VERSION, readOnly, excludePaths }),
+  () => createServer(vaultPath, { version: VERSION, readOnly, excludePaths, followSymlinks }),
   { onerror: (error) => console.error(error) },
 );
 

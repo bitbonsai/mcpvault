@@ -7,27 +7,30 @@ export function parseCliArgs(args) {
     const pathArgs = [];
     const excludePaths = [];
     let readOnly = false;
+    let followSymlinks = false;
     for (let index = 0; index < args.length; index += 1) {
         const arg = args[index];
-        if (arg === "--read-only") {
-            const next = args[index + 1]?.toLowerCase();
-            if (next === "true" || next === "false") {
-                readOnly = next === "true";
-                index += 1;
+        const flag = arg.split("=", 1)[0];
+        if (flag === "--read-only" || flag === "--follow-symlinks") {
+            let enabled = true;
+            if (arg !== flag) {
+                const value = arg.slice(flag.length + 1).toLowerCase();
+                if (value !== "true" && value !== "false") {
+                    throw new Error(`${flag} must be true or false`);
+                }
+                enabled = value === "true";
+            } else {
+                const next = args[index + 1]?.toLowerCase();
+                if (next === "true" || next === "false") {
+                    enabled = next === "true";
+                    index += 1;
+                }
             }
-            else {
-                readOnly = true;
-            }
+            if (flag === "--read-only") readOnly = enabled;
+            else followSymlinks = enabled;
             continue;
         }
-        if (arg.startsWith("--read-only=")) {
-            const value = arg.slice("--read-only=".length).toLowerCase();
-            if (value !== "true" && value !== "false") {
-                throw new Error("--read-only must be true or false");
-            }
-            readOnly = value === "true";
-            continue;
-        }
+
         if (arg === "--exclude") {
             const value = args[index + 1]?.trim();
             if (!value || value.startsWith("--")) {
@@ -50,6 +53,7 @@ export function parseCliArgs(args) {
     return {
         vaultPathArg: pathArgs.join(" ").trim(),
         readOnly,
+        followSymlinks,
         excludePaths,
     };
 }

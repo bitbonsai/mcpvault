@@ -1,3 +1,4 @@
+import { posix, win32 } from 'node:path';
 export class PathFilter {
     // Restricted directory/file names denied at ANY depth, not just the vault
     // root. The glob patterns below are anchored, so `node_modules/**` only
@@ -7,6 +8,7 @@ export class PathFilter {
     // lowercased against each path segment.
     static RESTRICTED_SEGMENTS = new Set([
         '.obsidian',
+        '.trash',
         '.git',
         'node_modules',
         '.ds_store',
@@ -105,6 +107,25 @@ export class PathFilter {
         // Listing includes non-note files, but still blocks restricted system paths
         return !this.isIgnoredPath(normalizedPath);
     }
+    isAllowedExternalTarget(targetPath, options = {}) {
+        // Strip drive and UNC roots before checking for NTFS streams.
+        const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(targetPath) ? win32 : posix;
+        const tail = targetPath.slice(paths.parse(targetPath).root.length).replace(/\\/g, '/');
+        for (const segment of this.canonicalizeForMatch(tail).split('/')) {
+            if (segment.includes(':') || PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase())) return false;
+        }
+        // Dotted ancestors above a linked directory (e.g. ~/.local) are fine.
+        const name = paths.basename(targetPath);
+        if (!this.isAllowedForListing(name) || (options.requireNote && !this.isAllowedNote(name))) return false;
+        if (options.rootPath) {
+            const rel = paths.relative(options.rootPath, targetPath);
+            if (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + paths.sep)) {
+                return this.isAllowedForListing(rel);
+            }
+        }
+        return true;
+    }
+
     isIgnoredPath(normalizedPath) {
         // Match against the canonical form so case- and trailing dot/space-variants
         // (".Git/config", ".git./config", ".git /config") cannot bypass the deny-list

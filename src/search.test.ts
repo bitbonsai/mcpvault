@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { SearchService } from "./search.js";
 import { PathFilter } from "./pathfilter.js";
-import { writeFile, mkdir, mkdtemp, rm } from "fs/promises";
+import { symlink, writeFile, mkdir, mkdtemp, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -353,4 +353,27 @@ describe("SearchService", () => {
       expect(scoped.map(r => r.p)).toEqual(["Resources/guide.md"]);
     });
   });
+});
+
+test("search follows allowed links only when enabled and filters on vault paths", async () => {
+  const vault = join(testVaultPath, "vault");
+  const external = join(testVaultPath, "external");
+  await mkdir(vault);
+  await writeNote("external/sub/Plan.md", "needle");
+  await writeNote("external/.hidden/Private.md", "needle");
+  await writeNote("external/.git/Internal.md", "needle");
+  await writeNote("external/LICENSE", "needle");
+  await symlink(external, join(vault, "Shared"), "dir");
+  await symlink(join(external, "sub/Plan.md"), join(vault, "Alias.md"));
+  await symlink(join(external, "LICENSE"), join(vault, "Fake.md"));
+  await symlink(join(external, ".git"), join(vault, "Git"), "dir");
+  await symlink(join(external, ".hidden/Private.md"), join(external, "sub/Leak.md"));
+  await symlink(vault, join(external, "back"), "dir");
+  await symlink(external, join(external, "self"), "dir");
+  const query = "needle";
+  expect(await new SearchService(vault, new PathFilter()).search({ query })).toEqual([]);
+  const service = new SearchService(vault, new PathFilter(), { followSymlinks: true });
+  expect((await service.search({ query })).map(r => r.p).sort()).toEqual(["Alias.md", "Shared/sub/Plan.md"]);
+  expect((await service.search({ query, pathPrefix: "Shared/sub" })).map(r => r.p)).toEqual(["Shared/sub/Plan.md"]);
+  expect((await service.search({ query, excludePaths: ["Shared"] })).map(r => r.p)).toEqual(["Alias.md"]);
 });

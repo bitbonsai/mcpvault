@@ -21,6 +21,7 @@ export declare class PathFilter {
      */
     isAllowedNote(path: string): boolean;
     isAllowedForListing(path: string): boolean;
+    isAllowedExternalTarget(targetPath: string, options?: { requireNote?: boolean; rootPath?: string }): boolean;
     private isIgnoredPath;
     private isFile;
     filterPaths(paths: string[]): string[];
