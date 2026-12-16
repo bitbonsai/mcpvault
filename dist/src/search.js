@@ -1,5 +1,7 @@
 import { join, relative, resolve } from 'path';
-import { readFile, readdir } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { isAllowedLinkTarget } from './filesystem.js';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { generateObsidianUri } from './uri.js';
 /** Normalize a subtree path: forward slashes, no leading/trailing slashes. */
 function normalizeSubtree(p) {
@@ -12,11 +14,19 @@ function isUnderSubtree(relativePath, subtree) {
     return relativePath === subtree || relativePath.startsWith(subtree + '/');
 }
 export class SearchService {
+    canonicalVault;
     pathFilter;
     vaultPath;
-    constructor(vaultPath, pathFilter) {
+    constructor(vaultPath, pathFilter, options) {
         this.pathFilter = pathFilter;
         this.vaultPath = resolve(vaultPath);
+        if (options?.followSymlinks) {
+            try {
+                this.canonicalVault = realpathSync.native(this.vaultPath);
+            } catch {
+                this.canonicalVault = this.vaultPath;
+            }
+        }
     }
     async search(params) {
         const { query, limit = 5, searchContent = true, searchFrontmatter = false, caseSensitive = false, pathPrefix, excludePaths } = params;
@@ -182,7 +192,7 @@ export class SearchService {
         const results = this.rerank(candidates, scoringTerms, termDocFreq, docCount, totalDocLength, maxLimit);
         return results;
     }
-    async findMarkdownFiles(dirPath, relativePath = '', normalizedPrefix = '', normalizedExcludes = []) {
+    async findMarkdownFiles(dirPath, relativePath = '', normalizedPrefix = '', normalizedExcludes = [], ancestors = this.canonicalVault ? new Set([this.canonicalVault]) : undefined) {
         const markdownFiles = [];
         try {
             const entries = await readdir(dirPath, { withFileTypes: true });
@@ -190,7 +200,24 @@ export class SearchService {
             for (const entry of entries) {
                 const entryRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
                 const fullPath = join(dirPath, entry.name);
-                if (entry.isDirectory()) {
+                let kind = entry;
+                let realPath = fullPath;
+                if (ancestors && this.canonicalVault && (entry.isSymbolicLink() || entry.isDirectory())) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
+                    try {
+                        realPath = realpathSync.native(fullPath);
+                        if (entry.isSymbolicLink()) {
+                            const candidate = join(this.canonicalVault, entryRelative);
+                            const requireNote = this.pathFilter.isAllowedNote(entryRelative);
+                            if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote)) continue;
+                            kind = await stat(fullPath);
+                        }
+                    } catch {
+                        continue;
+                    }
+                    if (ancestors.has(realPath)) continue;
+                }
+                if (kind.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelative))
                         continue;
                     if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex)))
@@ -200,9 +227,10 @@ export class SearchService {
                         !normalizedPrefix.startsWith(entryRelative + '/')) {
                         continue;
                     }
-                    subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes));
+                    const branch = ancestors && new Set([...ancestors, realPath]);
+                    subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes, branch));
                 }
-                else if (entry.isFile() && entry.name.endsWith('.md')) {
+                else if (kind.isFile() && entry.name.endsWith('.md')) {
                     markdownFiles.push(fullPath);
                 }
             }

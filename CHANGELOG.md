@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to external notes and folders linked from the vault with `--follow-symlinks` or `followSymlinks: true` ([#73](https://github.com/bitbonsai/mcpvault/issues/73)).
+
 ## [0.19.1] - 2026-12-14
 
 ### Added

@@ -51,11 +51,11 @@ function optionalBoolean(value, name) {
     return value;
 }
 export function createServer(vaultPath, options = {}) {
-    const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), readOnly = false, excludePaths = [], } = options;
+    const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), readOnly = false, followSymlinks = false, excludePaths = [], } = options;
     const defaultExcludePaths = mergeExcludePaths([], excludePaths);
     const resolvedVaultPath = resolve(vaultPath);
-    const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
-    const searchService = new SearchService(resolvedVaultPath, pathFilter);
+    const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler, { followSymlinks });
+    const searchService = new SearchService(resolvedVaultPath, pathFilter, { followSymlinks });
     const server = new Server({ name, version }, {
         capabilities: { tools: {} },
     });

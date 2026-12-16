@@ -470,3 +470,19 @@ describe("PathFilter", () => {
     expect(filter.isAllowed("notes/plain.md")).toBe(true);
   });
 });
+
+test("external targets distinguish platform roots and dotted ancestors from restricted paths", () => {
+  const filter = new PathFilter();
+  for (const path of ["/shared/a.md", "/home/me/.local/share/a.md", "D:\\SharedNotes\\a.md", "\\\\host\\share\\a.md"]) {
+    expect(filter.isAllowedExternalTarget(path, { requireNote: true })).toBe(true);
+  }
+  for (const part of [".git", ".Git. ", ".obsidian", ".trash", "node_modules", "notes:stream"]) {
+    expect(filter.isAllowedExternalTarget(`/shared/${part}/a.md`)).toBe(false);
+  }
+  for (const name of [".ssh", ".env", ".secret.md"]) {
+    expect(filter.isAllowedExternalTarget(`/shared/${name}`)).toBe(false);
+  }
+  expect(filter.isAllowedExternalTarget("/shared/LICENSE", { requireNote: true })).toBe(false);
+  expect(filter.isAllowedExternalTarget("/shared/.hidden/a.md", { rootPath: "/shared" })).toBe(false);
+  expect(filter.isAllowedExternalTarget("D:\\SharedNotes", { rootPath: "C:\\Vault" })).toBe(true);
+});

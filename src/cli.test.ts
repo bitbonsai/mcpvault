@@ -6,6 +6,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/path/to/vault"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: false,
+      followSymlinks: false,
       excludePaths: [],
     });
   });
@@ -14,11 +15,13 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/path/to/vault", "--read-only"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: true,
+      followSymlinks: false,
       excludePaths: [],
     });
     expect(parseCliArgs(["--read-only", "/path/to/vault"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: true,
+      followSymlinks: false,
       excludePaths: [],
     });
   });
@@ -34,6 +37,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/Users/me/My", "Vault", "--read-only", "true"])).toEqual({
       vaultPathArg: "/Users/me/My Vault",
       readOnly: true,
+      followSymlinks: false,
       excludePaths: [],
     });
   });
@@ -48,6 +52,7 @@ describe("parseCliArgs", () => {
     ])).toEqual({
       vaultPathArg: "/Users/me/My Vault",
       readOnly: false,
+      followSymlinks: false,
       excludePaths: ["Archive", "Snapshots/Old"],
     });
   });
@@ -66,4 +71,14 @@ describe("parseCliArgs", () => {
       "--read-only must be true or false",
     );
   });
+});
+
+test("follow-symlinks accepts boolean forms alongside other options", () => {
+  expect(parseCliArgs(["My", "--follow-symlinks", "Vault", "--read-only", "--exclude", "Old"]))
+    .toEqual({ vaultPathArg: "My Vault", followSymlinks: true, readOnly: true, excludePaths: ["Old"] });
+  for (const value of [true, false]) {
+    expect(parseCliArgs(["--follow-symlinks", String(value)]).followSymlinks).toBe(value);
+    expect(parseCliArgs([`--follow-symlinks=${value}`]).followSymlinks).toBe(value);
+  }
+  expect(() => parseCliArgs(["--follow-symlinks=yes"])).toThrow("--follow-symlinks must be true or false");
 });
