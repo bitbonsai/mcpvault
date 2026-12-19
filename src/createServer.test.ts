@@ -1,5 +1,5 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { createServer } from "./createServer.js";
+import { createServer, validateDisabledTools } from "./createServer.js";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -301,6 +301,80 @@ test("wiki_link resolves path-qualified link to the exact file", async () => {
     expect(sc.document).toBe("deep/Note");
     expect(sc.path).toBe("deep/Note.md");
     expect("alternatives" in sc).toBe(false);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("unknown disabled tools fail validation and server construction", () => {
+  for (const name of ["delete_not", "DELETE_NOTE"]) {
+    expect(() => validateDisabledTools([name])).toThrow(`Unknown tool "${name}"`);
+    expect(() => createServer(testVaultPath, { disabledTools: [name] })).toThrow(name);
+  }
+});
+
+test("disabled tools are hidden and blocked while writing and patching still work", async () => {
+  await writeFile(join(testVaultPath, "source.md"), "Original");
+  await writeFile(join(testVaultPath, "file.txt"), "Attachment");
+  const disabledTools = ["delete_note", "move_note", "move_file"];
+  const { server, client } = await connectClient({ disabledTools });
+  try {
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toHaveLength(15);
+    for (const name of disabledTools) {
+      expect(names).not.toContain(name);
+    }
+    expect(names).toEqual(expect.arrayContaining(["write_note", "patch_note"]));
+
+    for (const call of [
+      { name: "delete_note", arguments: { path: "source.md", confirmPath: "source.md" } },
+      { name: "move_note", arguments: { oldPath: "source.md", newPath: "moved.md" } },
+      { name: "move_file", arguments: {
+        oldPath: "file.txt", newPath: "moved.txt",
+        confirmOldPath: "file.txt", confirmNewPath: "moved.txt",
+      } },
+    ]) {
+      const result = await client.callTool(call);
+      expect(result.isError).toBe(true);
+      expect((result.content as any)[0].text).toContain(`${call.name} is disabled`);
+    }
+    expect(await readFile(join(testVaultPath, "source.md"), "utf8")).toBe("Original");
+    expect(await readFile(join(testVaultPath, "file.txt"), "utf8")).toBe("Attachment");
+    for (const path of ["moved.md", "moved.txt"]) {
+      await expect(readFile(join(testVaultPath, path))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+
+    const write = await client.callTool({
+      name: "write_note", arguments: { path: "new.md", content: "Before" },
+    });
+    expect(write.isError).toBeFalsy();
+    const patch = await client.callTool({
+      name: "patch_note", arguments: { path: "new.md", oldString: "Before", newString: "After" },
+    });
+    expect(patch.isError).toBeFalsy();
+    expect(await readFile(join(testVaultPath, "new.md"), "utf8")).toContain("After");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("disabled read tools combine with read-only mode", async () => {
+  const { server, client } = await connectClient({ readOnly: true, disabledTools: ["read_note"] });
+  try {
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toHaveLength(10);
+    expect(names).not.toContain("read_note");
+    expect(names).not.toContain("write_note");
+    const read = await client.callTool({ name: "read_note", arguments: { path: "note.md" } });
+    expect(read.isError).toBe(true);
+    expect((read.content as any)[0].text).toContain("read_note is disabled");
+    const write = await client.callTool({
+      name: "write_note", arguments: { path: "note.md", content: "Blocked" },
+    });
+    expect(write.isError).toBe(true);
+    expect((write.content as any)[0].text).toContain("running in read-only mode");
   } finally {
     await client.close();
     await server.close();
