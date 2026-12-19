@@ -4,8 +4,8 @@ export interface SearchServiceOptions {
     followSymlinks?: boolean;
 }
 export declare class SearchService {
-    private readonly canonicalVault?;
     private pathFilter;
+    private readonly canonicalVault?;
     private vaultPath;
     constructor(vaultPath: string, pathFilter: PathFilter, options?: SearchServiceOptions);
     search(params: SearchParams): Promise<SearchResult[]>;

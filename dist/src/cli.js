@@ -19,18 +19,20 @@ export function parseCliArgs(args) {
                     throw new Error(`${flag} must be true or false`);
                 }
                 enabled = value === "true";
-            } else {
+            }
+            else {
                 const next = args[index + 1]?.toLowerCase();
                 if (next === "true" || next === "false") {
                     enabled = next === "true";
                     index += 1;
                 }
             }
-            if (flag === "--read-only") readOnly = enabled;
-            else followSymlinks = enabled;
+            if (flag === "--read-only")
+                readOnly = enabled;
+            else
+                followSymlinks = enabled;
             continue;
         }
-
         if (arg === "--exclude") {
             const value = args[index + 1]?.trim();
             if (!value || value.startsWith("--")) {

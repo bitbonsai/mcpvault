@@ -112,11 +112,13 @@ export class PathFilter {
         const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(targetPath) ? win32 : posix;
         const tail = targetPath.slice(paths.parse(targetPath).root.length).replace(/\\/g, '/');
         for (const segment of this.canonicalizeForMatch(tail).split('/')) {
-            if (segment.includes(':') || PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase())) return false;
+            if (segment.includes(':') || PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase()))
+                return false;
         }
         // Dotted ancestors above a linked directory (e.g. ~/.local) are fine.
         const name = paths.basename(targetPath);
-        if (!this.isAllowedForListing(name) || (options.requireNote && !this.isAllowedNote(name))) return false;
+        if (!this.isAllowedForListing(name) || (options.requireNote && !this.isAllowedNote(name)))
+            return false;
         if (options.rootPath) {
             const rel = paths.relative(options.rootPath, targetPath);
             if (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + paths.sep)) {
@@ -125,7 +127,6 @@ export class PathFilter {
         }
         return true;
     }
-
     isIgnoredPath(normalizedPath) {
         // Match against the canonical form so case- and trailing dot/space-variants
         // (".Git/config", ".git./config", ".git /config") cannot bypass the deny-list

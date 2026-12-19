@@ -86,19 +86,21 @@ function extractInlineTags(content) {
 // Check each existing prefix so a link to a hidden directory cannot be
 // disguised by an ordinary filename below it. Keep the first external root
 // for links into hidden descendants, even from a deeper subdirectory.
-export function isAllowedLinkTarget(
-    vault, candidate, target, filter, requireNote,
-) {
+export function isAllowedLinkTarget(vault, candidate, target, filter, requireNote) {
     let prefix = vault;
     let rootPath = '';
     for (const part of relative(vault, candidate).split(sep)) {
         prefix = join(prefix, part);
         const resolved = realpathSync.native(prefix);
         if (isInsideVault(vault, resolved)) {
-            if (!filter.isAllowedForListing(relative(vault, resolved))) return false;
-        } else {
-            if (!filter.isAllowedExternalTarget(resolved, { rootPath })) return false;
-            if (!rootPath) rootPath = resolved;
+            if (!filter.isAllowedForListing(relative(vault, resolved)))
+                return false;
+        }
+        else {
+            if (!filter.isAllowedExternalTarget(resolved, { rootPath }))
+                return false;
+            if (!rootPath)
+                rootPath = resolved;
         }
     }
     if (!isInsideVault(vault, target)) {
@@ -107,10 +109,9 @@ export function isAllowedLinkTarget(
     const rel = relative(vault, target);
     return requireNote ? filter.isAllowedNote(rel) : filter.isAllowedForListing(rel);
 }
-
 export class FileSystemService {
-    followSymlinks;
     vaultPath;
+    followSymlinks;
     frontmatterHandler;
     pathFilter;
     // shortcut: instance-local locks only, add cross-process coordination if shared-vault writers need it.
@@ -532,8 +533,10 @@ export class FileSystemService {
                         const realPath = realpathSync.native(entryFullPath);
                         if (this.followSymlinks) {
                             const requireNote = this.pathFilter.isAllowedNote(entryPath);
-                            if (!isAllowedLinkTarget(this.vaultPath, entryFullPath, realPath, this.pathFilter, requireNote)) continue;
-                        } else if (!isInsideVault(this.vaultPath, realPath) ||
+                            if (!isAllowedLinkTarget(this.vaultPath, entryFullPath, realPath, this.pathFilter, requireNote))
+                                continue;
+                        }
+                        else if (!isInsideVault(this.vaultPath, realPath) ||
                             (realPath !== this.vaultPath && !this.pathFilter.isAllowedForListing(relative(this.vaultPath, realPath)))) {
                             continue;
                         }
@@ -674,8 +677,10 @@ export class FileSystemService {
                 }
                 try {
                     await rename(fullPath, finalTrashPath);
-                } catch (error) {
-                    if (!(error instanceof Error) || !('code' in error) || error.code !== 'EXDEV') throw error;
+                }
+                catch (error) {
+                    if (!(error instanceof Error) || !('code' in error) || error.code !== 'EXDEV')
+                        throw error;
                     await copyFile(fullPath, finalTrashPath, constants.COPYFILE_EXCL);
                     await unlink(fullPath);
                 }
@@ -1241,9 +1246,9 @@ export class FileSystemService {
         const isPathQualified = wikiLinkName.includes('/');
         const matches = [];
         await this.scanNotes((_fullPath, path, name) => {
-            if ((isPathQualified ? path : name) === normalizedName) matches.push(path);
+            if ((isPathQualified ? path : name) === normalizedName)
+                matches.push(path);
         });
-
         // Depth-ascending (root-first), alphabetical tiebreak at equal depth.
         // No current-folder context exists for a standalone MCP tool.
         matches.sort((a, b) => {
@@ -1358,33 +1363,39 @@ export class FileSystemService {
                 let kind = entry;
                 let realPath = fullPath;
                 if (ancestors && (entry.isSymbolicLink() || entry.isDirectory())) {
-                    if (!this.pathFilter.isAllowedForListing(path)) continue;
+                    if (!this.pathFilter.isAllowedForListing(path))
+                        continue;
                     try {
                         realPath = realpathSync.native(fullPath);
                         if (entry.isSymbolicLink()) {
                             const requireNote = this.pathFilter.isAllowedNote(path);
-                            if (!isAllowedLinkTarget(this.vaultPath, fullPath, realPath, this.pathFilter, requireNote)) continue;
+                            if (!isAllowedLinkTarget(this.vaultPath, fullPath, realPath, this.pathFilter, requireNote))
+                                continue;
                             kind = await stat(fullPath);
                         }
-                    } catch {
+                    }
+                    catch {
                         continue;
                     }
-                    if (ancestors.has(realPath)) continue;
+                    if (ancestors.has(realPath))
+                        continue;
                 }
                 if (kind.isDirectory()) {
-                    if (!ancestors && !this.pathFilter.isAllowedForListing(path)) continue;
+                    if (!ancestors && !this.pathFilter.isAllowedForListing(path))
+                        continue;
                     totalFolders++;
                     subDirs.push(scan(fullPath, path, ancestors && new Set([...ancestors, realPath])));
-                } else if (kind.isFile() && this.pathFilter.isAllowedNote(path)) {
+                }
+                else if (kind.isFile() && this.pathFilter.isAllowedNote(path)) {
                     onNote(fullPath, path, entry.name);
                 }
             }
-            if (subDirs.length) await Promise.all(subDirs);
+            if (subDirs.length)
+                await Promise.all(subDirs);
         };
         await scan(this.vaultPath, '', this.followSymlinks ? new Set([this.vaultPath]) : undefined);
         return totalFolders;
     }
-
     async getVaultStats(recentCount = 5) {
         let totalSize = 0;
         const noteFiles = [];

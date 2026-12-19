@@ -14,8 +14,8 @@ function isUnderSubtree(relativePath, subtree) {
     return relativePath === subtree || relativePath.startsWith(subtree + '/');
 }
 export class SearchService {
-    canonicalVault;
     pathFilter;
+    canonicalVault;
     vaultPath;
     constructor(vaultPath, pathFilter, options) {
         this.pathFilter = pathFilter;
@@ -23,7 +23,8 @@ export class SearchService {
         if (options?.followSymlinks) {
             try {
                 this.canonicalVault = realpathSync.native(this.vaultPath);
-            } catch {
+            }
+            catch {
                 this.canonicalVault = this.vaultPath;
             }
         }
@@ -203,19 +204,23 @@ export class SearchService {
                 let kind = entry;
                 let realPath = fullPath;
                 if (ancestors && this.canonicalVault && (entry.isSymbolicLink() || entry.isDirectory())) {
-                    if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
+                    if (!this.pathFilter.isAllowedForListing(entryRelative))
+                        continue;
                     try {
                         realPath = realpathSync.native(fullPath);
                         if (entry.isSymbolicLink()) {
                             const candidate = join(this.canonicalVault, entryRelative);
                             const requireNote = this.pathFilter.isAllowedNote(entryRelative);
-                            if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote)) continue;
+                            if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote))
+                                continue;
                             kind = await stat(fullPath);
                         }
-                    } catch {
+                    }
+                    catch {
                         continue;
                     }
-                    if (ancestors.has(realPath)) continue;
+                    if (ancestors.has(realPath))
+                        continue;
                 }
                 if (kind.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelative))

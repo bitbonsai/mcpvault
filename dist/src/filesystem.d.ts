@@ -27,8 +27,8 @@ export interface FileSystemServiceOptions {
     followSymlinks?: boolean;
 }
 export declare class FileSystemService {
-    private readonly followSymlinks;
     private vaultPath;
+    private readonly followSymlinks;
     private frontmatterHandler;
     private pathFilter;
     private writeChains;

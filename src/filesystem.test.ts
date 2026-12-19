@@ -2941,7 +2941,9 @@ describe("linked notes", () => {
     await expect(service.listDirectory("loop-a")).rejects.toThrow(/Circular symlink/);
     await symlink(join(external, "missing.md"), join(vault, "broken.md"));
     await expect(service.writeNote({ path: "broken.md", content: "x" })).rejects.toThrow(/Cannot resolve symlink/);
-    expect(await service.listDirectory()).toEqual({ directories: ["Shared"], files: ["Alias.md"] });
+    // The vault-root LICENSE written above is a real file, so listing shows it;
+    // none of the aliases to restricted or dangling targets appear.
+    expect(await service.listDirectory()).toEqual({ directories: ["Shared"], files: ["Alias.md", "LICENSE"] });
     expect((await service.getVaultStats()).totalNotes).toBe(2);
   });
 
