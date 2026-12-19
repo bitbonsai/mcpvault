@@ -6,6 +6,7 @@
 export function parseCliArgs(args) {
     const pathArgs = [];
     const excludePaths = [];
+    const disabledTools = new Set();
     let readOnly = false;
     for (let index = 0; index < args.length; index += 1) {
         const arg = args[index];
@@ -26,6 +27,20 @@ export function parseCliArgs(args) {
                 throw new Error("--read-only must be true or false");
             }
             readOnly = value === "true";
+            continue;
+        }
+        if (arg === "--disable-tools" || arg.startsWith("--disable-tools=")) {
+            const value = arg === "--disable-tools" ? args[++index] : arg.slice("--disable-tools=".length);
+            if (!value || value.trim().startsWith("--")) {
+                throw new Error("--disable-tools requires a comma-separated list of tool names");
+            }
+            for (const entry of value.split(",")) {
+                const name = entry.trim();
+                if (!name) {
+                    throw new Error("--disable-tools cannot contain empty tool names");
+                }
+                disabledTools.add(name);
+            }
             continue;
         }
         if (arg === "--exclude") {
@@ -50,6 +65,7 @@ export function parseCliArgs(args) {
     return {
         vaultPathArg: pathArgs.join(" ").trim(),
         readOnly,
+        disabledTools: [...disabledTools],
         excludePaths,
     };
 }

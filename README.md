@@ -258,6 +258,18 @@ Add `--read-only` after the vault path to expose only read tools. Mutating tools
 
 The CLI also accepts `--read-only true` and `--read-only=true` for configuration systems that require explicit values. Omit the option, or set it to `false`, to keep normal read/write access.
 
+**Disable individual tools**
+
+To keep `write_note` and `patch_note` available while blocking deletion and moves, run
+
+```bash
+npx @bitbonsai/mcpvault ./Vault --disable-tools delete_note,move_note,move_file
+```
+
+All tools are enabled by default. Disabled tools disappear from discovery and direct calls return an error. Use `--disable-tools LIST` or `--disable-tools=LIST` with comma-separated, case-sensitive names. You can repeat the flag. Empty entries and unknown names stop the server at startup.
+
+Restrictions add up. For example, `--read-only --disable-tools search_notes` blocks all mutations and also disables `search_notes`.
+
 **Default search and listing exclusions:**
 
 Repeat `--exclude <subtree>` to hide vault-relative folders from `search_notes` and `list_directory` in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
