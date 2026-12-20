@@ -17,5 +17,5 @@ export interface WikiLinkToolArgs {
  *   `path` (the resolved pick), and `alternatives` (the other matched paths,
  *   present only when more than one file shares the basename).
  */
-export declare function handleWikiLinkTool(fileSystem: FileSystemService, args: WikiLinkToolArgs): Promise<CallToolResult>;
+export declare function handleWikiLinkTool(fileSystem: FileSystemService, args: WikiLinkToolArgs, excludePaths?: string[]): Promise<CallToolResult>;
 //# sourceMappingURL=wikiLinkTool.d.ts.map
