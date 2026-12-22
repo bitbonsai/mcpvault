@@ -11,7 +11,6 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Announcement
 
-- MCPVault is over 60% faster. 2.8× faster search, 2.9× faster tags, 4.2× faster stats. No index. See [benchmarks](https://mcpvault.org/benchmarks.md).
 - The [Obsidian skill](/skill.md) routes file operations to MCPVault, app actions to Obsidian CLI, and sync tasks to Git.
 
 ## Recent Updates
