@@ -268,11 +268,11 @@ npx @bitbonsai/mcpvault ./Vault --disable-tools delete_note,move_note,move_file
 
 All tools are enabled by default. Disabled tools disappear from discovery and direct calls return an error. Use `--disable-tools LIST` or `--disable-tools=LIST` with comma-separated, case-sensitive names. You can repeat the flag. Empty entries and unknown names stop the server at startup.
 
-Restrictions add up. For example, `--read-only --disable-tools search_notes` blocks all mutations and also disables `search_notes`.
+Restrictions add up. For example, `--read-only --disable-tools search_notes` blocks all mutations and also disables `search_notes`. Disabling one tool does not restrict other tools with overlapping capabilities (for example, `read_multiple_notes` and `wiki_link` still read notes if only `read_note` is disabled, and `write_note` can still overwrite a note's contents if `delete_note` is disabled).
 
-**Default search and listing exclusions:**
+**Default search and vault-walk exclusions:**
 
-Repeat `--exclude <subtree>` to hide vault-relative folders from `search_notes` and `list_directory` in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
+Repeat `--exclude <subtree>` to hide vault-relative folders from `search_notes`, `list_directory`, `get_vault_stats`, `list_all_tags`, `wiki_link`, and `move_note` backlink scans in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
 
 ```json
 "args": [

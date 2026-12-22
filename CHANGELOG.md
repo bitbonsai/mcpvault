@@ -7,11 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-22
+
 ### Added
 
-- `move_note` reports Markdown files with wikilinks that need repair in `linkedFrom` and flags ambiguous references separately. It does not rewrite links ([#274](https://github.com/bitbonsai/mcpvault/issues/274), thanks [@pereirapablo](https://github.com/pereirapablo) for the proposal and test cases).
+- `--disable-tools` and the `disabledTools` server option hide individual MCP tools and reject direct calls. Both work alongside read-only mode ([#319](https://github.com/bitbonsai/mcpvault/issues/319), [#320](https://github.com/bitbonsai/mcpvault/pull/320), thanks [@mvanhorn](https://github.com/mvanhorn)).
+- `move_note` reports Markdown files with wikilinks that need repair in `linkedFrom` and flags ambiguous bare references separately in `ambiguousLinksSkipped`, without rewriting other notes ([#274](https://github.com/bitbonsai/mcpvault/issues/274), [#324](https://github.com/bitbonsai/mcpvault/pull/324), thanks [@pereirapablo](https://github.com/pereirapablo) for the proposal and test cases).
 
-- `--disable-tools` and the `disabledTools` server option hide individual MCP tools and reject direct calls. Both work alongside read-only mode ([#319](https://github.com/bitbonsai/mcpvault/issues/319)).
+### Fixed
+
+- Vault walks in `get_vault_stats`, `list_all_tags`, and `wiki_link` now skip unreadable subdirectories (`EACCES`/`EPERM`) instead of aborting, and honor `--exclude` defaults ([#318](https://github.com/bitbonsai/mcpvault/issues/318), [#321](https://github.com/bitbonsai/mcpvault/pull/321), thanks [@SomSamantray](https://github.com/SomSamantray)).
+
+### Changed
+
+- Updated `@modelcontextprotocol/server` and `@modelcontextprotocol/client` to 2.6.0 and TypeScript to 7.1.2 ([#323](https://github.com/bitbonsai/mcpvault/pull/323)).
 
 ## [0.19.1] - 2026-12-14
 

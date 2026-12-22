@@ -483,10 +483,22 @@ export async function Terminal() {
 
               <div class="note-card">
                 <p class="note-card-text">
+                  <LockIcon className="note-card-icon" />
+                  <span>
+                    <strong class="note-card-strong">Disable individual tools:</strong> pass <code class="code-chip code-chip--pill-inline">--disable-tools LIST</code> with comma-separated tool names to hide and reject specific tools while keeping others available. Repeatable and works with <code class="code-chip code-chip--pill-inline">--read-only</code>.
+                  </span>
+                </p>
+                <code class="code-chip code-chip--block code-chip--example">
+                  "args": ["@bitbonsai/mcpvault@latest", "/path/to/vault", "--disable-tools", "delete_note,move_note,move_file"]
+                </code>
+              </div>
+
+              <div class="note-card">
+                <p class="note-card-text">
                   <FolderOpenIcon className="note-card-icon" />
                   <span>
                     <strong class="note-card-strong">Default exclusions:</strong> repeat <code class="code-chip code-chip--pill-inline">--exclude &lt;subtree&gt;</code> to hide vault-relative folders from
-                    search and directory listings. Direct read and write tools remain available for those paths.
+                    search, directory listings, stats, tags, and wiki links. Direct read and write tools remain available for those paths.
                   </span>
                 </p>
                 <code class="code-chip code-chip--block code-chip--example">
