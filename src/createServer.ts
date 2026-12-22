@@ -145,7 +145,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "move_note",
-    description: "Move or rename a note in the vault",
+    description: "Move or rename a note in the vault. Reports vault-relative Markdown referrers needing repair in linkedFrom (and ambiguousLinksSkipped for ambiguous bare names) without rewriting other notes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -457,7 +457,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
             oldPath: trimmedArgs.oldPath,
             newPath: trimmedArgs.newPath,
             ...(overwrite !== undefined && { overwrite })
-          });
+          }, defaultExcludePaths);
           return {
             content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
             isError: !result.success

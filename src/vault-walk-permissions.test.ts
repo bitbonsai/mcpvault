@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const blockedDirs = new Map<string, "EACCES" | "EPERM" | "EIO">();
 const blockedStats = new Map<string, "EACCES" | "EPERM" | "ENOENT">();
+const blockedReads = new Map<string, "EACCES" | "EPERM" | "EIO">();
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -16,6 +17,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         throw Object.assign(new Error(`${code}: cannot read ${String(path)}`), { code });
       }
       return actual.readdir(path, options);
+    }),
+    readFile: vi.fn(async (path: Parameters<typeof actual.readFile>[0], options?: any) => {
+      const code = blockedReads.get(resolve(String(path)));
+      if (code) {
+        throw Object.assign(new Error(`${code}: cannot read ${String(path)}`), { code });
+      }
+      return actual.readFile(path, options);
     }),
     stat: vi.fn(async (path: Parameters<typeof actual.stat>[0], options?: any) => {
       const code = blockedStats.get(resolve(String(path)));
@@ -38,6 +46,7 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   beforeEach(async () => {
     blockedDirs.clear();
     blockedStats.clear();
+    blockedReads.clear();
     vaultPath = await mkdtemp(join(tmpdir(), "mcpvault-walk-perm-"));
     fsService = new FileSystemService(vaultPath, new PathFilter(), new FrontmatterHandler());
 
@@ -54,6 +63,7 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   afterEach(async () => {
     blockedDirs.clear();
     blockedStats.clear();
+    blockedReads.clear();
     await rm(vaultPath, { recursive: true, force: true });
   });
 
@@ -111,5 +121,35 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
     await expect(fsService.listAllTags()).rejects.toThrow(/EACCES/);
     await expect(fsService.getVaultStats()).rejects.toThrow(/EACCES/);
     await expect(fsService.findPathForWikiLink("Target")).rejects.toThrow(/EACCES/);
+  });
+
+  test("moveNote reports incomplete backlink scan on unreadable dirs/files without failing the move or leaking absolute paths (#274)", async () => {
+    await writeFile(join(vaultPath, "root.md"), "Links to [[Target]].\n");
+    await writeFile(join(vaultPath, "public/unreadable.md"), "Links to [[Target]].\n");
+    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
+    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EIO");
+    blockedReads.set(resolve(join(vaultPath, "public/unreadable.md")), "EACCES");
+
+    const moved = await fsService.moveNote({ oldPath: "public/Target.md", newPath: "public/Renamed.md" });
+
+    expect(moved.success).toBe(true);
+    expect(moved.linkedFrom).toEqual(["root.md"]);
+    expect(moved.backlinkScanIncomplete).toBe(true);
+    expect(moved.message).toContain("incomplete");
+    expect(moved.message).toContain("2 unreadable directories");
+    expect(moved.message).toContain("1 unreadable file");
+    expect(JSON.stringify(moved)).not.toContain(vaultPath);
+  });
+
+  test("moveNote still succeeds when vault root readdir fails during post-move backlink scan (#274)", async () => {
+    blockedDirs.set(resolve(vaultPath), "EACCES");
+
+    const moved = await fsService.moveNote({ oldPath: "public/Target.md", newPath: "public/Renamed.md" });
+
+    expect(moved.success).toBe(true);
+    expect(moved.linkedFrom).toEqual([]);
+    expect(moved.backlinkScanIncomplete).toBe(true);
+    expect(moved.message).toContain("incomplete");
+    expect(JSON.stringify(moved)).not.toContain(vaultPath);
   });
 });

@@ -633,3 +633,72 @@ test("rejects absolute paths outside the vault and reports vault-relative path f
     await server.close();
   }
 });
+
+test("move_note reports backlinks and ambiguous bare names via MCP without rewriting notes (#274)", async () => {
+  await mkdir(join(testVaultPath, "notes"), { recursive: true });
+  await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+  await writeFile(join(testVaultPath, "notes/Target.md"), "# Target\n");
+  await writeFile(join(testVaultPath, "ref-b.md"), "| [[Target\\|alias]] | and `[[Target]]`\n");
+  await writeFile(join(testVaultPath, "ref-a.md"), "See ![[notes/Target#Sec]]\n");
+  await writeFile(join(testVaultPath, "Archive/excluded.md"), "See [[Target]]\n");
+  await writeFile(join(testVaultPath, "Archive/Target.md"), "# Excluded duplicate\n");
+
+  const { server, client } = await connectClient({ excludePaths: ["Archive"] });
+  try {
+    const { tools } = await client.listTools();
+    const moveTool = tools.find((t) => t.name === "move_note");
+    expect(moveTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
+
+    const moveRes = await client.callTool({
+      name: "move_note",
+      arguments: {
+        oldPath: join(testVaultPath, "notes/Target.md"),
+        newPath: join(testVaultPath, "notes/Renamed.md"),
+      },
+    });
+    expect(moveRes.isError).toBeFalsy();
+    const text = (moveRes.content as any)[0].text as string;
+    expect(text).not.toContain(testVaultPath);
+    const payload = JSON.parse(text);
+    expect(payload.success).toBe(true);
+    expect(payload.linkedFrom).toEqual(["ref-a.md", "ref-b.md"]);
+    expect(payload.ambiguousLinksSkipped).toBeUndefined();
+
+    // Report-only: referrers untouched.
+    expect(await readFile(join(testVaultPath, "ref-a.md"), "utf8")).toBe("See ![[notes/Target#Sec]]\n");
+    expect(await readFile(join(testVaultPath, "ref-b.md"), "utf8")).toBe("| [[Target\\|alias]] | and `[[Target]]`\n");
+
+    // Root duplicate ambiguity via MCP.
+    await writeFile(join(testVaultPath, "Dup.md"), "# Root dup\n");
+    await writeFile(join(testVaultPath, "notes/Dup.md"), "# Nested dup\n");
+    await writeFile(join(testVaultPath, "bare-dup.md"), "See [[Dup]].\n");
+    await writeFile(join(testVaultPath, "qual-dup.md"), "See [[notes/Dup]] and [[Dup]].\n");
+
+    const dupMove = await client.callTool({
+      name: "move_note",
+      arguments: { oldPath: "Dup.md", newPath: "DupMoved.md" },
+    });
+    expect(dupMove.isError).toBeFalsy();
+    const dupPayload = JSON.parse((dupMove.content as any)[0].text);
+    expect(dupPayload.linkedFrom).toEqual([]);
+    expect(dupPayload.ambiguousLinksSkipped).toEqual(["bare-dup.md", "qual-dup.md"]);
+
+    // move_file stays unchanged (no linkedFrom).
+    const moveFileRes = await client.callTool({
+      name: "move_file",
+      arguments: {
+        oldPath: "notes/Renamed.md",
+        newPath: "notes/Final.md",
+        confirmOldPath: "notes/Renamed.md",
+        confirmNewPath: "notes/Final.md",
+      },
+    });
+    expect(moveFileRes.isError).toBeFalsy();
+    const moveFilePayload = JSON.parse((moveFileRes.content as any)[0].text);
+    expect(moveFilePayload.linkedFrom).toBeUndefined();
+    expect(moveFilePayload.ambiguousLinksSkipped).toBeUndefined();
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
