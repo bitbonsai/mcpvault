@@ -1,6 +1,7 @@
 export interface ParsedCliArgs {
     vaultPathArg: string;
     readOnly: boolean;
+    disabledTools: string[];
     excludePaths: string[];
 }
 /**

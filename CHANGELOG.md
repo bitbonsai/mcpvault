@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--disable-tools` and the `disabledTools` server option hide individual MCP tools and reject direct calls. Both work alongside read-only mode ([#319](https://github.com/bitbonsai/mcpvault/issues/319)).
+
 ## [0.19.1] - 2026-12-14
 
 ### Added
