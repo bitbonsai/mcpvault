@@ -22,6 +22,7 @@ export declare function isInsideVault(vault: string, target: string, pathImpl?: 
  * meaningful message (no `code`) pass through unchanged.
  */
 export declare function classifyWriteError(error: unknown, path: string): Error;
+export declare function normalizeSubtree(path: string): string;
 export declare class FileSystemService {
     private vaultPath;
     private frontmatterHandler;

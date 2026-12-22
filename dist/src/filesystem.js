@@ -1,4 +1,4 @@
-import { join, resolve, relative, dirname, extname, isAbsolute, sep } from 'path';
+import { join, resolve, relative, dirname, extname, isAbsolute, posix, sep } from 'path';
 import { homedir } from 'os';
 import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -64,8 +64,12 @@ const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
 const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
-function normalizeSubtree(p) {
-    return p.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+export function normalizeSubtree(path) {
+    const relativePath = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const normalizedPath = posix.normalize(relativePath);
+    if (normalizedPath === '.')
+        return '';
+    return normalizedPath.endsWith('/') ? normalizedPath.slice(0, -1) : normalizedPath;
 }
 function isExcludedSubtree(relativePath, normalizedExcludes) {
     return normalizedExcludes.some(ex => relativePath === ex || relativePath.startsWith(`${ex}/`));
