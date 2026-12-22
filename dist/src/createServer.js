@@ -1,10 +1,10 @@
 import { Server } from "@modelcontextprotocol/server";
-import { FileSystemService } from "./filesystem.js";
+import { FileSystemService, normalizeSubtree } from "./filesystem.js";
 import { FrontmatterHandler, parseFrontmatter } from "./frontmatter.js";
 import { PathFilter } from "./pathfilter.js";
 import { SearchService } from "./search.js";
 import { handleWikiLinkTool } from "./wikilink/index.js";
-import { posix, resolve } from "path";
+import { resolve } from "path";
 const MUTATING_TOOLS = new Set([
     "write_note",
     "patch_note",
@@ -14,15 +14,6 @@ const MUTATING_TOOLS = new Set([
     "update_frontmatter",
     "manage_tags",
 ]);
-function normalizeSubtree(path) {
-    let relativePath = path.trim().replace(/\\/g, "/");
-    while (relativePath.startsWith("/"))
-        relativePath = relativePath.slice(1);
-    const normalizedPath = posix.normalize(relativePath);
-    if (normalizedPath === ".")
-        return "";
-    return normalizedPath.endsWith("/") ? normalizedPath.slice(0, -1) : normalizedPath;
-}
 function mergeExcludePaths(defaults, requested) {
     const provided = Array.isArray(requested) ? requested : [];
     return [...new Set([...defaults, ...provided]
@@ -477,7 +468,7 @@ export function createServer(vaultPath, options = {}) {
                 }
                 case "get_vault_stats": {
                     const recentCount = Math.min(trimmedArgs.recentCount || 5, 20);
-                    const stats = await fileSystem.getVaultStats(recentCount);
+                    const stats = await fileSystem.getVaultStats(recentCount, defaultExcludePaths);
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
                     return {
                         content: [{ type: "text", text: JSON.stringify({ notes: stats.totalNotes, folders: stats.totalFolders, size: stats.totalSize, recent: stats.recentlyModified }, null, indent) }]
@@ -486,7 +477,8 @@ export function createServer(vaultPath, options = {}) {
                 case "list_all_tags": {
                     const tags = await fileSystem.listAllTags({
                         limit: optionalPositiveInteger(trimmedArgs.limit, "limit"),
-                        minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount")
+                        minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount"),
+                        excludePaths: defaultExcludePaths
                     });
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
                     return {
@@ -494,7 +486,7 @@ export function createServer(vaultPath, options = {}) {
                     };
                 }
                 case "wiki_link":
-                    return await handleWikiLinkTool(fileSystem, trimmedArgs);
+                    return await handleWikiLinkTool(fileSystem, trimmedArgs, defaultExcludePaths);
                 case "get_note_outline": {
                     const headings = await fileSystem.getNoteOutline(trimmedArgs.path);
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
