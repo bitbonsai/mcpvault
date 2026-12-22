@@ -64,6 +64,16 @@ const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
 const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+function normalizeSubtree(p) {
+    return p.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+}
+function isExcludedSubtree(relativePath, normalizedExcludes) {
+    return normalizedExcludes.some(ex => relativePath === ex || relativePath.startsWith(`${ex}/`));
+}
+function isPermissionError(error) {
+    const code = error?.code;
+    return code === 'EACCES' || code === 'EPERM';
+}
 function extractFrontmatterTags(frontmatter) {
     const raw = frontmatter?.tags;
     if (Array.isArray(raw)) {
@@ -1178,6 +1188,17 @@ export class FileSystemService {
     getVaultPath() {
         return this.vaultPath;
     }
+    async readDirectoryEntries(dirPath, relativePath) {
+        try {
+            return await readdir(dirPath, { withFileTypes: true });
+        }
+        catch (error) {
+            if (relativePath !== '' && isPermissionError(error)) {
+                return null;
+            }
+            throw error;
+        }
+    }
     /**
      * Resolve an Obsidian wiki link name to its vault-relative paths.
      * Scans the vault for exact filename matches (name + .md).
@@ -1193,19 +1214,25 @@ export class FileSystemService {
      *
      * Throws only on caller misuse (empty name).
      */
-    async findPathForWikiLink(wikiLinkName) {
+    async findPathForWikiLink(wikiLinkName, excludePaths) {
         if (!wikiLinkName.trim()) {
             throw new Error('Empty wiki link — provide a document name inside [[ ]].');
         }
         const normalizedName = `${wikiLinkName}.md`;
         const isPathQualified = wikiLinkName.includes('/');
+        const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
         const matches = [];
         const scan = async (dirPath, relativePath = '') => {
-            const entries = await readdir(dirPath, { withFileTypes: true });
+            const entries = await this.readDirectoryEntries(dirPath, relativePath);
+            if (!entries)
+                return;
             for (const entry of entries) {
                 const entryRelativePath = relativePath
                     ? `${relativePath}/${entry.name}`
                     : entry.name;
+                if (isExcludedSubtree(entryRelativePath, normalizedExcludes)) {
+                    continue;
+                }
                 if (entry.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelativePath)) {
                         continue;
@@ -1325,20 +1352,27 @@ export class FileSystemService {
         const clampedEnd = Math.min(Math.max(params.endLine, clampedStart), lines.length);
         return lines.slice(clampedStart - 1, clampedEnd).join('\n');
     }
-    async getVaultStats(recentCount = 5) {
+    async getVaultStats(recentCount = 5, excludePaths) {
         let totalFolders = 0;
+        let totalNotes = 0;
         let totalSize = 0;
+        const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
         const noteFiles = [];
         const scanDirectory = async (dirPath, relativePath = '') => {
-            const entries = await readdir(dirPath, { withFileTypes: true });
+            const entries = await this.readDirectoryEntries(dirPath, relativePath);
+            if (!entries)
+                return;
+            if (relativePath)
+                totalFolders++;
             const subDirs = [];
             for (const entry of entries) {
                 const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+                if (isExcludedSubtree(entryRelativePath, normalizedExcludes))
+                    continue;
                 const fullEntryPath = join(dirPath, entry.name);
                 if (entry.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelativePath))
                         continue;
-                    totalFolders++;
                     subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
                 }
                 else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
@@ -1353,9 +1387,18 @@ export class FileSystemService {
         const BATCH_SIZE = 32;
         for (let i = 0; i < noteFiles.length; i += BATCH_SIZE) {
             const batch = noteFiles.slice(i, i + BATCH_SIZE);
-            const statsList = await Promise.all(batch.map(f => stat(f.fullPath)));
+            const statsList = await Promise.all(batch.map(f => stat(f.fullPath).catch((err) => {
+                const code = err?.code;
+                if (isPermissionError(err) || code === 'ENOENT') {
+                    return null;
+                }
+                throw err;
+            })));
             for (let j = 0; j < batch.length; j++) {
                 const stats = statsList[j];
+                if (!stats)
+                    continue;
+                totalNotes++;
                 totalSize += stats.size;
                 const fileInfo = { path: batch[j].relativePath, modified: stats.mtime.getTime() };
                 const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
@@ -1371,7 +1414,7 @@ export class FileSystemService {
             }
         }
         return {
-            totalNotes: noteFiles.length,
+            totalNotes,
             totalFolders,
             totalSize,
             recentlyModified: recentFiles
@@ -1379,12 +1422,17 @@ export class FileSystemService {
     }
     async listAllTags(options = {}) {
         const tagCounts = new Map();
+        const normalizedExcludes = (options.excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
         const notePaths = [];
         const scanDirectory = async (dirPath, relativePath = '') => {
-            const entries = await readdir(dirPath, { withFileTypes: true });
+            const entries = await this.readDirectoryEntries(dirPath, relativePath);
+            if (!entries)
+                return;
             const subDirs = [];
             for (const entry of entries) {
                 const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+                if (isExcludedSubtree(entryRelativePath, normalizedExcludes))
+                    continue;
                 const fullEntryPath = join(dirPath, entry.name);
                 if (entry.isDirectory()) {
                     if (!this.pathFilter.isAllowedForListing(entryRelativePath))

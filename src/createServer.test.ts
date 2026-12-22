@@ -161,6 +161,50 @@ test("default exclusions hide discovery results without blocking direct reads", 
   }
 });
 
+test("default exclusions apply to get_vault_stats, list_all_tags, and wiki_link (#318)", async () => {
+  await mkdir(join(testVaultPath, "Private"), { recursive: true });
+  await mkdir(join(testVaultPath, "Public"), { recursive: true });
+  await writeFile(join(testVaultPath, "Private/Secret.md"), "# Secret\n#privateonly #shared");
+  await writeFile(join(testVaultPath, "Public/Visible.md"), "# Visible\n#publiconly #shared");
+
+  const { server, client } = await connectClient({ excludePaths: ["Private"] });
+  try {
+    const statsRes = await client.callTool({
+      name: "get_vault_stats",
+      arguments: {},
+    });
+    const stats = JSON.parse((statsRes.content as any)[0].text);
+    expect(stats.notes).toBe(1);
+    expect(stats.folders).toBe(1);
+    expect(stats.recent.map((r: any) => r.path)).toEqual(["Public/Visible.md"]);
+
+    const tagsRes = await client.callTool({
+      name: "list_all_tags",
+      arguments: {},
+    });
+    expect(JSON.parse((tagsRes.content as any)[0].text)).toEqual([
+      { tag: "publiconly", count: 1 },
+      { tag: "shared", count: 1 },
+    ]);
+
+    const visibleLink = await client.callTool({
+      name: "wiki_link",
+      arguments: { document: "Visible" },
+    });
+    expect(visibleLink.isError).toBeFalsy();
+    expect(JSON.parse((visibleLink.content as any)[0].text).path).toBe("Public/Visible.md");
+
+    const hiddenLink = await client.callTool({
+      name: "wiki_link",
+      arguments: { document: "Secret" },
+    });
+    expect(hiddenLink.isError).toBe(true);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("list_all_tags supports limit and minCount and rejects invalid values (#291)", async () => {
   const { server, client } = await connectClient();
   try {

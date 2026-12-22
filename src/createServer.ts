@@ -549,7 +549,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
 
         case "get_vault_stats": {
           const recentCount = Math.min(trimmedArgs.recentCount || 5, 20);
-          const stats = await fileSystem.getVaultStats(recentCount);
+          const stats = await fileSystem.getVaultStats(recentCount, defaultExcludePaths);
           const indent = trimmedArgs.prettyPrint ? 2 : undefined;
           return {
             content: [{ type: "text", text: JSON.stringify({ notes: stats.totalNotes, folders: stats.totalFolders, size: stats.totalSize, recent: stats.recentlyModified }, null, indent) }]
@@ -559,7 +559,8 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
         case "list_all_tags": {
           const tags = await fileSystem.listAllTags({
             limit: optionalPositiveInteger(trimmedArgs.limit, "limit"),
-            minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount")
+            minCount: optionalPositiveInteger(trimmedArgs.minCount, "minCount"),
+            excludePaths: defaultExcludePaths
           });
           const indent = trimmedArgs.prettyPrint ? 2 : undefined;
           return {
@@ -568,7 +569,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
         }
 
         case "wiki_link":
-          return await handleWikiLinkTool(fileSystem, trimmedArgs);
+          return await handleWikiLinkTool(fileSystem, trimmedArgs, defaultExcludePaths);
 
         case "get_note_outline": {
           const headings = await fileSystem.getNoteOutline(trimmedArgs.path);

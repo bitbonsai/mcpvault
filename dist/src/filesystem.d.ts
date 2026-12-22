@@ -55,6 +55,7 @@ export declare class FileSystemService {
     getNotesInfo(paths: string[]): Promise<Array<NoteInfo | NoteInfoError>>;
     manageTags(params: TagManagementParams): Promise<TagManagementResult>;
     getVaultPath(): string;
+    private readDirectoryEntries;
     /**
      * Resolve an Obsidian wiki link name to its vault-relative paths.
      * Scans the vault for exact filename matches (name + .md).
@@ -70,13 +71,14 @@ export declare class FileSystemService {
      *
      * Throws only on caller misuse (empty name).
      */
-    findPathForWikiLink(wikiLinkName: string): Promise<string[]>;
+    findPathForWikiLink(wikiLinkName: string, excludePaths?: string[]): Promise<string[]>;
     getNoteOutline(path: string): Promise<NoteHeading[]>;
     readNoteLines(params: ReadNoteLinesParams): Promise<string>;
-    getVaultStats(recentCount?: number): Promise<VaultStats>;
+    getVaultStats(recentCount?: number, excludePaths?: string[]): Promise<VaultStats>;
     listAllTags(options?: {
         limit?: number | undefined;
         minCount?: number | undefined;
+        excludePaths?: string[] | undefined;
     }): Promise<Array<{
         tag: string;
         count: number;
