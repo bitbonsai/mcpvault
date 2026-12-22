@@ -167,7 +167,7 @@ test("default exclusions apply to get_vault_stats, list_all_tags, and wiki_link 
   await writeFile(join(testVaultPath, "Private/Secret.md"), "# Secret\n#privateonly #shared");
   await writeFile(join(testVaultPath, "Public/Visible.md"), "# Visible\n#publiconly #shared");
 
-  const { server, client } = await connectClient({ excludePaths: ["Private"] });
+  const { server, client } = await connectClient({ excludePaths: [" ./Private/// "] });
   try {
     const statsRes = await client.callTool({
       name: "get_vault_stats",

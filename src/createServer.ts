@@ -1,10 +1,10 @@
 import { Server, type Tool } from "@modelcontextprotocol/server";
-import { FileSystemService } from "./filesystem.js";
+import { FileSystemService, normalizeSubtree } from "./filesystem.js";
 import { FrontmatterHandler, parseFrontmatter } from "./frontmatter.js";
 import { PathFilter } from "./pathfilter.js";
 import { SearchService } from "./search.js";
 import { handleWikiLinkTool } from "./wikilink/index.js";
-import { posix, resolve } from "path";
+import { resolve } from "path";
 
 export interface CreateServerOptions {
   name?: string;
@@ -28,15 +28,6 @@ const MUTATING_TOOLS = new Set([
   "update_frontmatter",
   "manage_tags",
 ]);
-
-function normalizeSubtree(path: string): string {
-  let relativePath = path.trim().replace(/\\/g, "/");
-  while (relativePath.startsWith("/")) relativePath = relativePath.slice(1);
-
-  const normalizedPath = posix.normalize(relativePath);
-  if (normalizedPath === ".") return "";
-  return normalizedPath.endsWith("/") ? normalizedPath.slice(0, -1) : normalizedPath;
-}
 
 function mergeExcludePaths(defaults: string[], requested: unknown): string[] {
   const provided = Array.isArray(requested) ? requested : [];
