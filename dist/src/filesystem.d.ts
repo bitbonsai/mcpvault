@@ -49,7 +49,8 @@ export declare class FileSystemService {
     exists(path: string): Promise<boolean>;
     isDirectory(path: string): Promise<boolean>;
     deleteNote(params: DeleteNoteParams): Promise<DeleteResult>;
-    moveNote(params: MoveNoteParams): Promise<MoveResult>;
+    moveNote(params: MoveNoteParams, excludePaths?: string[]): Promise<MoveResult>;
+    private findBacklinksForMove;
     moveFile(params: MoveFileParams): Promise<MoveResult>;
     readMultipleNotes(params: BatchReadParams): Promise<BatchReadResult>;
     updateFrontmatter(params: UpdateFrontmatterParams): Promise<void>;

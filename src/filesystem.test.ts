@@ -2837,3 +2837,203 @@ describe("vault path with a trailing separator (drive or share root, #281)", () 
     expect(await readFile(join(testVaultPath, "fm-note.md"), "utf-8")).toContain("tested: true");
   });
 });
+
+// ============================================================================
+// MOVE_NOTE BACKLINK REPORT (#274)
+// ============================================================================
+
+describe("moveNote backlink report (#274)", () => {
+  test("reports sorted deduplicated Markdown referrers across all link forms without modifying any referrer", async () => {
+    await mkdir(join(testVaultPath, "notes"), { recursive: true });
+    await mkdir(join(testVaultPath, "deep/nested"), { recursive: true });
+    await writeFile(join(testVaultPath, "notes/Old.md"), "# Old\n");
+
+    const refA = [
+      "Plain [[Old]] and duplicate [[Old]].",
+      "Alias [[Old|the old note]] and table | [[Old\\|escaped pipe]] |.",
+      "Heading [[Old#Section]] and block [[Old#^block-1]].",
+      "Heading+alias [[Old#Section|see]] and table | [[Old#Section\\|see]] |.",
+      "Embed ![[Old]] and ![[notes/Old.md#Sec\\|x]].",
+      "Explicit [[Old.md]] and qualified [[notes/Old]] and [[notes/Old.md]].",
+    ].join("\n");
+    const refB = "---\nrelated: \"[[Old]]\"\n---\nBody.\n";
+    const refIgnored = [
+      "Partial: [[Older]] [[Old-thing]] [[Old Notes]] [[other/Old]].",
+      "Case mismatch: [[old]] [[OLD]].",
+      "Escaped: \\[[Old]] \\![[Old]] \\[\\[Old]] ![[Old\\]].",
+      "Inline code: `[[Old]]` and `` `[[Old]]` `` and ```[[Old]]```.",
+      "```markdown",
+      "[[Old]]",
+      "```",
+      "~~~",
+      "![[notes/Old]]",
+      "~~~",
+    ].join("\n");
+
+    await writeFile(join(testVaultPath, "z-ref.md"), refA);
+    await writeFile(join(testVaultPath, "deep/nested/a-ref.md"), refB);
+    await writeFile(join(testVaultPath, "ignored.md"), refIgnored);
+    await writeFile(join(testVaultPath, "plain.txt"), "Non-markdown [[Old]]\n");
+
+    const result = await fileSystem.moveNote({ oldPath: "notes/Old.md", newPath: "archive/New.md" });
+
+    expect(result.success).toBe(true);
+    expect(result.linkedFrom).toEqual(["deep/nested/a-ref.md", "z-ref.md"]);
+    expect(result.ambiguousLinksSkipped).toBeUndefined();
+    expect(result.backlinkScanIncomplete).toBeUndefined();
+    expect(result.message).toContain("2 notes still link");
+    expect(result.message).not.toContain(testVaultPath);
+
+    // Report-only: referrers remain byte-identical.
+    expect(await readFile(join(testVaultPath, "z-ref.md"), "utf-8")).toBe(refA);
+    expect(await readFile(join(testVaultPath, "deep/nested/a-ref.md"), "utf-8")).toBe(refB);
+    expect(await readFile(join(testVaultPath, "ignored.md"), "utf-8")).toBe(refIgnored);
+    expect(await readFile(join(testVaultPath, "archive/New.md"), "utf-8")).toBe("# Old\n");
+  });
+
+  test("keeps leading spaces distinct from excluded siblings when scanning", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "source");
+    for (const dir of ["Archive", " Archive"]) await mkdir(join(testVaultPath, dir));
+    await writeFile(join(testVaultPath, "Archive/ref.md"), "[[Old]]");
+    await writeFile(join(testVaultPath, " Archive/ref.md"), "unrelated");
+    await writeFile(join(testVaultPath, " Archive/real.md"), "[[Old]]");
+    const result = await fileSystem.moveNote({ oldPath: "Old.md", newPath: "New.md" }, ["Archive"]);
+    expect(result.linkedFrom).toEqual([" Archive/real.md"]);
+    expect(result.backlinkScanIncomplete).toBeUndefined();
+  });
+
+  test("returns empty linkedFrom when nothing links to the moved note", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "# Old\n");
+    await writeFile(join(testVaultPath, "other.md"), "See [[Another]].\n");
+
+    const result = await fileSystem.moveNote({ oldPath: "Old.md", newPath: "New.md" });
+
+    expect(result.success).toBe(true);
+    expect(result.linkedFrom).toEqual([]);
+    expect(result.ambiguousLinksSkipped).toBeUndefined();
+    expect(result.message).toBe("Successfully moved note from Old.md to New.md");
+  });
+
+  test("avoids reporting unchanged bare links on same-name folder moves while still reporting broken qualified links", async () => {
+    await mkdir(join(testVaultPath, "inbox"), { recursive: true });
+    await writeFile(join(testVaultPath, "inbox/Idea.md"), "# Idea\n");
+    await writeFile(join(testVaultPath, "bare.md"), "See [[Idea]], [[Idea.md]], and ![[Idea#Part|p]].\n");
+    await writeFile(join(testVaultPath, "qualified.md"), "See [[inbox/Idea]] and [[inbox/Idea.md#Sec\\|s]].\n");
+
+    const result = await fileSystem.moveNote({ oldPath: "inbox/Idea.md", newPath: "done/Idea.md" });
+
+    expect(result.success).toBe(true);
+    expect(result.linkedFrom).toEqual(["qualified.md"]);
+    expect(result.ambiguousLinksSkipped).toBeUndefined();
+
+    // Moving from root to a folder with the same name leaves bare links valid too.
+    await writeFile(join(testVaultPath, "RootIdea.md"), "# Root\n");
+    await writeFile(join(testVaultPath, "root-ref.md"), "See [[RootIdea]] and [[RootIdea.md]].\n");
+    const rootMove = await fileSystem.moveNote({ oldPath: "RootIdea.md", newPath: "done/RootIdea.md" });
+    expect(rootMove.success).toBe(true);
+    expect(rootMove.linkedFrom).toEqual([]);
+    expect(rootMove.ambiguousLinksSkipped).toBeUndefined();
+  });
+
+  test("reports ambiguous bare names separately from linkedFrom (subfolder and root duplicates)", async () => {
+    await mkdir(join(testVaultPath, "projects"), { recursive: true });
+    await mkdir(join(testVaultPath, "archive"), { recursive: true });
+    await writeFile(join(testVaultPath, "Plan.md"), "# Root plan\n");
+    await writeFile(join(testVaultPath, "projects/Plan.md"), "# Project plan\n");
+    await writeFile(join(testVaultPath, "only-bare.md"), "See [[Plan]] and [[Plan.md#Goals]].\n");
+    await writeFile(join(testVaultPath, "only-qual.md"), "See [[projects/Plan|p]].\n");
+    await writeFile(join(testVaultPath, "both.md"), "Bare [[Plan]] and qual [[projects/Plan.md]].\n");
+
+    // Case 1: move subfolder copy while root duplicate remains.
+    const subMove = await fileSystem.moveNote({ oldPath: "projects/Plan.md", newPath: "projects/Roadmap.md" });
+    expect(subMove.success).toBe(true);
+    expect(subMove.linkedFrom).toEqual(["both.md", "only-qual.md"]);
+    expect(subMove.ambiguousLinksSkipped).toEqual(["both.md", "only-bare.md"]);
+    expect(subMove.message).toContain("ambiguousLinksSkipped");
+
+    // Case 2: move root copy while another subfolder duplicate remains.
+    await writeFile(join(testVaultPath, "archive/Plan.md"), "# Archived plan\n");
+    await writeFile(join(testVaultPath, "archive-qual.md"), "See [[archive/Plan]].\n");
+    const rootMove = await fileSystem.moveNote({ oldPath: "Plan.md", newPath: "RootRoadmap.md" });
+    expect(rootMove.success).toBe(true);
+    expect(rootMove.linkedFrom).toEqual([]);
+    expect(rootMove.ambiguousLinksSkipped).toEqual(["both.md", "only-bare.md"]);
+    expect(await readFile(join(testVaultPath, "only-bare.md"), "utf-8")).toBe("See [[Plan]] and [[Plan.md#Goals]].\n");
+  });
+
+  test("respects PathFilter, --exclude, and symlink boundaries without exposing absolute paths", async () => {
+    const outsideDir = await mkdtemp(join(tmpdir(), "mcpvault-outside-274-"));
+    try {
+      await mkdir(join(testVaultPath, "notes"), { recursive: true });
+      await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+      await mkdir(join(testVaultPath, ".obsidian"), { recursive: true });
+      await mkdir(join(testVaultPath, ".git"), { recursive: true });
+      await mkdir(join(testVaultPath, "node_modules/pkg"), { recursive: true });
+      await mkdir(join(testVaultPath, "secret"), { recursive: true });
+
+      await writeFile(join(testVaultPath, "notes/Old.md"), "# Old\n");
+      await writeFile(join(testVaultPath, "visible.md"), "See [[Old]].\n");
+      // Restricted / excluded referrers AND duplicate Old.md files must be ignored.
+      await writeFile(join(testVaultPath, "Archive/ref.md"), "See [[Old]].\n");
+      await writeFile(join(testVaultPath, "Archive/Old.md"), "# Excluded dup\n");
+      await writeFile(join(testVaultPath, ".obsidian/ref.md"), "See [[Old]].\n");
+      await writeFile(join(testVaultPath, ".obsidian/Old.md"), "# Restricted dup\n");
+      await writeFile(join(testVaultPath, ".git/ref.md"), "See [[Old]].\n");
+      await writeFile(join(testVaultPath, "node_modules/pkg/ref.md"), "See [[Old]].\n");
+      await writeFile(join(testVaultPath, ".hidden.md"), "See [[Old]].\n");
+      await writeFile(join(testVaultPath, "secret/custom.md"), "See [[Old]].\n");
+
+      // Symlink boundaries: outside file/dir, restricted dir, excluded dir, dangling, circular.
+      await writeFile(join(outsideDir, "escape.md"), "See [[Old]].\n");
+      await writeFile(join(outsideDir, "Old.md"), "# Outside dup\n");
+      await symlink(join(outsideDir, "escape.md"), join(testVaultPath, "escape-link.md"));
+      await symlink(outsideDir, join(testVaultPath, "escape-dir"));
+      await symlink(join(testVaultPath, ".git"), join(testVaultPath, "git-link"));
+      await symlink(join(testVaultPath, "Archive"), join(testVaultPath, "archive-link"));
+      await symlink(join(testVaultPath, "missing-target.md"), join(testVaultPath, "dangling.md"));
+      await symlink(testVaultPath, join(testVaultPath, "loop-link"));
+
+      const customFs = new FileSystemService(
+        testVaultPath,
+        new PathFilter({ ignoredPatterns: ["secret/**"] })
+      );
+
+      const result = await customFs.moveNote(
+        { oldPath: join(testVaultPath, "notes/Old.md"), newPath: join(testVaultPath, "notes/New.md") },
+        ["Archive"]
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.oldPath).toBe("notes/Old.md");
+      expect(result.newPath).toBe("notes/New.md");
+      expect(result.linkedFrom).toEqual(["visible.md"]);
+      expect(result.ambiguousLinksSkipped).toBeUndefined();
+      expect(result.backlinkScanIncomplete).toBeUndefined();
+
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(testVaultPath);
+      expect(serialized).not.toContain(outsideDir);
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  test("failed move_note does not return linkedFrom and move_file remains unchanged", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "# Old\n");
+    await writeFile(join(testVaultPath, "ref.md"), "See [[Old]].\n");
+
+    const failed = await fileSystem.moveNote({ oldPath: "missing.md", newPath: "New.md" });
+    expect(failed.success).toBe(false);
+    expect(failed.linkedFrom).toBeUndefined();
+
+    const movedFile = await fileSystem.moveFile({
+      oldPath: "Old.md",
+      newPath: "Moved.md",
+      confirmOldPath: "Old.md",
+      confirmNewPath: "Moved.md",
+    });
+    expect(movedFile.success).toBe(true);
+    expect(movedFile.linkedFrom).toBeUndefined();
+    expect(movedFile.ambiguousLinksSkipped).toBeUndefined();
+  });
+});

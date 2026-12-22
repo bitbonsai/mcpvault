@@ -804,9 +804,14 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
   "success": true,
   "oldPath": "drafts/article.md",
   "newPath": "published/article.md",
-  "message": "Successfully moved note from drafts/article.md to published/article.md"
+  "message": "Successfully moved note from drafts/article.md to published/article.md. 1 note still links to the old path (linkedFrom).",
+  "linkedFrom": ["Index.md"]
 }
 ```
+
+`move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
+
+The scan skips excluded subtrees and symlinks. `backlinkScanIncomplete: true` means the move succeeded but the scan could not check every eligible file. Results may be partial.
 
 ### `move_file`
 

@@ -7,6 +7,7 @@ import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
+import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile } from './wikilink/backlinks.js';
 /**
  * True when `target` is `vault` or sits inside it. A cross-drive target on
  * Windows makes `relative()` return an absolute path ("D:\\x"), which a plain
@@ -699,7 +700,7 @@ export class FileSystemService {
             };
         }
     }
-    async moveNote(params) {
+    async moveNote(params, excludePaths) {
         const { overwrite = false } = params;
         const oldPath = this.normalizePath(params.oldPath);
         const newPath = this.normalizePath(params.newPath);
@@ -820,11 +821,55 @@ export class FileSystemService {
             }
             // Delete the source file
             await unlink(oldFullPath);
+            const canonicalOldPath = relative(this.vaultPath, oldFullPath).replace(/\\/g, '/');
+            const canonicalNewPath = relative(this.vaultPath, newFullPath).replace(/\\/g, '/');
+            let scan;
+            try {
+                scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths);
+            }
+            catch {
+                const oldFilename = canonicalOldPath.slice(canonicalOldPath.lastIndexOf('/') + 1);
+                scan = {
+                    linkedFrom: [],
+                    ambiguousLinksSkipped: [],
+                    incomplete: true,
+                    unreadableDirs: 0,
+                    unreadableFiles: 0,
+                    oldFilename,
+                };
+            }
+            const notes = [];
+            if (scan.linkedFrom.length > 0) {
+                const n = scan.linkedFrom.length;
+                notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
+            }
+            if (scan.ambiguousLinksSkipped.length > 0) {
+                const n = scan.ambiguousLinksSkipped.length;
+                notes.push(`skipped ambiguous bare links in ${n} ${n === 1 ? 'note' : 'notes'} (ambiguousLinksSkipped) because another note is still named ${scan.oldFilename}`);
+            }
+            if (scan.incomplete) {
+                const skipped = [];
+                if (scan.unreadableDirs > 0) {
+                    skipped.push(`${scan.unreadableDirs} unreadable ${scan.unreadableDirs === 1 ? 'directory' : 'directories'}`);
+                }
+                if (scan.unreadableFiles > 0) {
+                    skipped.push(`${scan.unreadableFiles} unreadable ${scan.unreadableFiles === 1 ? 'file' : 'files'}`);
+                }
+                const detail = skipped.length > 0 ? ` (${skipped.join(', ')} skipped)` : '';
+                notes.push(`backlink scan was incomplete${detail}; results may be partial`);
+            }
+            const baseMessage = `Successfully moved note from ${oldPath} to ${newPath}`;
+            const suffix = notes.length > 0
+                ? `. ${notes[0].charAt(0).toUpperCase()}${notes[0].slice(1)}${notes.length > 1 ? `; ${notes.slice(1).join('; ')}` : ''}.`
+                : '';
             return {
                 success: true,
                 oldPath,
                 newPath,
-                message: `Successfully moved note from ${oldPath} to ${newPath}`
+                message: `${baseMessage}${suffix}`,
+                linkedFrom: scan.linkedFrom,
+                ...(scan.ambiguousLinksSkipped.length > 0 && { ambiguousLinksSkipped: scan.ambiguousLinksSkipped }),
+                ...(scan.incomplete && { backlinkScanIncomplete: true }),
             };
         }
         catch (error) {
@@ -835,6 +880,104 @@ export class FileSystemService {
                 message: `Failed to move note: ${error instanceof Error ? error.message : 'Unknown error'}`
             };
         }
+    }
+    async findBacklinksForMove(oldRelPath, newRelPath, excludePaths) {
+        const spec = buildMoveTargetSpec(oldRelPath, newRelPath);
+        if (spec.qualifiedTargets.size === 0 && spec.bareUnchanged) {
+            return {
+                linkedFrom: [],
+                ambiguousLinksSkipped: [],
+                incomplete: false,
+                unreadableDirs: 0,
+                unreadableFiles: 0,
+                oldFilename: spec.oldFilename,
+            };
+        }
+        const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
+        const markdownFiles = [];
+        let hasDuplicateOldBasename = false;
+        let unreadableDirs = 0;
+        let unreadableFiles = 0;
+        const scanDirectory = async (dirPath, relativePath = '') => {
+            let entries;
+            try {
+                // Validate literal directory entries, not trimmed user arguments.
+                if (this.resolvePath(dirPath) !== dirPath) {
+                    unreadableDirs++;
+                    return;
+                }
+                entries = await readdir(dirPath, { withFileTypes: true });
+            }
+            catch {
+                unreadableDirs++;
+                return;
+            }
+            const subDirs = [];
+            for (const entry of entries) {
+                // Never follow symlinks during vault-wide scans: avoids vault escapes,
+                // restricted/--exclude aliases, loops, and duplicate alias paths.
+                if (entry.isSymbolicLink())
+                    continue;
+                const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+                if (isExcludedSubtree(entryRelativePath, normalizedExcludes))
+                    continue;
+                const fullEntryPath = join(dirPath, entry.name);
+                if (entry.isDirectory()) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelativePath))
+                        continue;
+                    subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
+                }
+                else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+                    if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
+                        hasDuplicateOldBasename = true;
+                    }
+                    if (isMarkdownFile(entry.name)) {
+                        markdownFiles.push(entryRelativePath);
+                    }
+                }
+            }
+            if (subDirs.length > 0) {
+                await Promise.all(subDirs);
+            }
+        };
+        await scanDirectory(this.vaultPath);
+        const linkedFrom = [];
+        const ambiguousLinksSkipped = [];
+        const BATCH_SIZE = 32;
+        for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
+            const batch = markdownFiles.slice(i, i + BATCH_SIZE);
+            const contents = await Promise.all(batch.map(async (file) => {
+                try {
+                    // An absolute path preserves a leading space in the first component.
+                    const fullPath = join(this.vaultPath, file);
+                    if (this.resolvePath(fullPath) === fullPath)
+                        return await readFile(fullPath, 'utf-8');
+                }
+                catch {
+                    // A failed scan must not turn a completed move into a failed move.
+                }
+                unreadableFiles++;
+                return null;
+            }));
+            for (let j = 0; j < batch.length; j++) {
+                const content = contents[j];
+                if (content === null || content === undefined)
+                    continue;
+                const { needsRepair, hasAmbiguousBare } = classifyNoteLinks(content, spec, hasDuplicateOldBasename);
+                if (needsRepair)
+                    linkedFrom.push(batch[j]);
+                if (hasAmbiguousBare)
+                    ambiguousLinksSkipped.push(batch[j]);
+            }
+        }
+        return {
+            linkedFrom: linkedFrom.sort(),
+            ambiguousLinksSkipped: ambiguousLinksSkipped.sort(),
+            incomplete: unreadableDirs > 0 || unreadableFiles > 0,
+            unreadableDirs,
+            unreadableFiles,
+            oldFilename: spec.oldFilename,
+        };
     }
     async moveFile(params) {
         const { overwrite = false } = params;
