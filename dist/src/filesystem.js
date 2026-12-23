@@ -64,7 +64,8 @@ function stripAtxClosingSequence(text) {
 const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
-const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+// Obsidian tags take letters of any script, digits, emoji, _, - and /.
+const INLINE_TAG_REGEX = /(?:^|\s)#([\p{L}\p{N}\p{Extended_Pictographic}_][\p{L}\p{M}\p{N}\p{Extended_Pictographic}_/\-]*)/gu;
 export function normalizeSubtree(path) {
     const relativePath = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
     const normalizedPath = posix.normalize(relativePath);
@@ -94,7 +95,9 @@ function extractInlineTags(content) {
     INLINE_TAG_REGEX.lastIndex = 0;
     let match;
     while ((match = INLINE_TAG_REGEX.exec(content)) !== null) {
-        tags.push(match[1]);
+        // "#123" is an issue number, not a tag: Obsidian wants at least one non-digit.
+        if (!/^\p{N}+$/u.test(match[1]))
+            tags.push(match[1]);
     }
     return tags;
 }

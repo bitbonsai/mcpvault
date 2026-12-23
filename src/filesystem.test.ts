@@ -2443,6 +2443,26 @@ test("listAllTags handles nested tags", async () => {
   expect(doneTag?.count).toBe(1);
 });
 
+test("inline tags keep non-ASCII letters, leading digits and emoji", async () => {
+  await writeFile(
+    join(testVaultPath, "note1.md"),
+    "Met at #café about #проект, #日本語 and #projekt/größe.\nPlan #2024-goals #📚/fiction"
+  );
+
+  const listed = await fileSystem.manageTags({ path: "note1.md", operation: "list" });
+  expect(listed.tags).toEqual(["café", "проект", "日本語", "projekt/größe", "2024-goals", "📚/fiction"]);
+
+  const all = await fileSystem.listAllTags();
+  expect(all.map(t => t.tag).sort()).toEqual([...listed.tags].sort());
+});
+
+test("inline tags skip numbers, headings and mid-word hashes", async () => {
+  await writeFile(join(testVaultPath, "note1.md"), "# Überschrift\nFixes #123 and #42. See größe#x and [a](http://a.de/#ä).");
+
+  const listed = await fileSystem.manageTags({ path: "note1.md", operation: "list" });
+  expect(listed.tags).toEqual([]);
+});
+
 test("listAllTags returns sorted by count descending", async () => {
   await writeFile(join(testVaultPath, "note1.md"), "---\ntags:\n  - rare\n  - common\n---\n# Note");
   await writeFile(join(testVaultPath, "note2.md"), "---\ntags:\n  - common\n---\n# Note\n#common again");
