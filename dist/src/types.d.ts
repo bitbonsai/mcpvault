@@ -86,6 +86,9 @@ export interface MoveResult {
     oldPath: string;
     newPath: string;
     message: string;
+    linkedFrom?: string[];
+    ambiguousLinksSkipped?: string[];
+    backlinkScanIncomplete?: boolean;
 }
 export interface BatchReadParams {
     paths: string[];

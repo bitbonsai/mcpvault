@@ -1,6 +1,6 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { createServer } from "./createServer.js";
-import { symlink, mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { createServer, validateDisabledTools } from "./createServer.js";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -161,6 +161,50 @@ test("default exclusions hide discovery results without blocking direct reads", 
   }
 });
 
+test("default exclusions apply to get_vault_stats, list_all_tags, and wiki_link (#318)", async () => {
+  await mkdir(join(testVaultPath, "Private"), { recursive: true });
+  await mkdir(join(testVaultPath, "Public"), { recursive: true });
+  await writeFile(join(testVaultPath, "Private/Secret.md"), "# Secret\n#privateonly #shared");
+  await writeFile(join(testVaultPath, "Public/Visible.md"), "# Visible\n#publiconly #shared");
+
+  const { server, client } = await connectClient({ excludePaths: [" ./Private/// "] });
+  try {
+    const statsRes = await client.callTool({
+      name: "get_vault_stats",
+      arguments: {},
+    });
+    const stats = JSON.parse((statsRes.content as any)[0].text);
+    expect(stats.notes).toBe(1);
+    expect(stats.folders).toBe(1);
+    expect(stats.recent.map((r: any) => r.path)).toEqual(["Public/Visible.md"]);
+
+    const tagsRes = await client.callTool({
+      name: "list_all_tags",
+      arguments: {},
+    });
+    expect(JSON.parse((tagsRes.content as any)[0].text)).toEqual([
+      { tag: "publiconly", count: 1 },
+      { tag: "shared", count: 1 },
+    ]);
+
+    const visibleLink = await client.callTool({
+      name: "wiki_link",
+      arguments: { document: "Visible" },
+    });
+    expect(visibleLink.isError).toBeFalsy();
+    expect(JSON.parse((visibleLink.content as any)[0].text).path).toBe("Public/Visible.md");
+
+    const hiddenLink = await client.callTool({
+      name: "wiki_link",
+      arguments: { document: "Secret" },
+    });
+    expect(hiddenLink.isError).toBe(true);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("list_all_tags supports limit and minCount and rejects invalid values (#291)", async () => {
   const { server, client } = await connectClient();
   try {
@@ -301,6 +345,80 @@ test("wiki_link resolves path-qualified link to the exact file", async () => {
     expect(sc.document).toBe("deep/Note");
     expect(sc.path).toBe("deep/Note.md");
     expect("alternatives" in sc).toBe(false);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("unknown disabled tools fail validation and server construction", () => {
+  for (const name of ["delete_not", "DELETE_NOTE"]) {
+    expect(() => validateDisabledTools([name])).toThrow(`Unknown tool "${name}"`);
+    expect(() => createServer(testVaultPath, { disabledTools: [name] })).toThrow(name);
+  }
+});
+
+test("disabled tools are hidden and blocked while writing and patching still work", async () => {
+  await writeFile(join(testVaultPath, "source.md"), "Original");
+  await writeFile(join(testVaultPath, "file.txt"), "Attachment");
+  const disabledTools = ["delete_note", "move_note", "move_file"];
+  const { server, client } = await connectClient({ disabledTools });
+  try {
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toHaveLength(15);
+    for (const name of disabledTools) {
+      expect(names).not.toContain(name);
+    }
+    expect(names).toEqual(expect.arrayContaining(["write_note", "patch_note"]));
+
+    for (const call of [
+      { name: "delete_note", arguments: { path: "source.md", confirmPath: "source.md" } },
+      { name: "move_note", arguments: { oldPath: "source.md", newPath: "moved.md" } },
+      { name: "move_file", arguments: {
+        oldPath: "file.txt", newPath: "moved.txt",
+        confirmOldPath: "file.txt", confirmNewPath: "moved.txt",
+      } },
+    ]) {
+      const result = await client.callTool(call);
+      expect(result.isError).toBe(true);
+      expect((result.content as any)[0].text).toContain(`${call.name} is disabled`);
+    }
+    expect(await readFile(join(testVaultPath, "source.md"), "utf8")).toBe("Original");
+    expect(await readFile(join(testVaultPath, "file.txt"), "utf8")).toBe("Attachment");
+    for (const path of ["moved.md", "moved.txt"]) {
+      await expect(readFile(join(testVaultPath, path))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+
+    const write = await client.callTool({
+      name: "write_note", arguments: { path: "new.md", content: "Before" },
+    });
+    expect(write.isError).toBeFalsy();
+    const patch = await client.callTool({
+      name: "patch_note", arguments: { path: "new.md", oldString: "Before", newString: "After" },
+    });
+    expect(patch.isError).toBeFalsy();
+    expect(await readFile(join(testVaultPath, "new.md"), "utf8")).toContain("After");
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("disabled read tools combine with read-only mode", async () => {
+  const { server, client } = await connectClient({ readOnly: true, disabledTools: ["read_note"] });
+  try {
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toHaveLength(10);
+    expect(names).not.toContain("read_note");
+    expect(names).not.toContain("write_note");
+    const read = await client.callTool({ name: "read_note", arguments: { path: "note.md" } });
+    expect(read.isError).toBe(true);
+    expect((read.content as any)[0].text).toContain("read_note is disabled");
+    const write = await client.callTool({
+      name: "write_note", arguments: { path: "note.md", content: "Blocked" },
+    });
+    expect(write.isError).toBe(true);
+    expect((write.content as any)[0].text).toContain("running in read-only mode");
   } finally {
     await client.close();
     await server.close();
@@ -537,14 +655,14 @@ test("linked notes respect server opt-in and read-only mode across MCP tools", a
           expect(patch.isError).toBe(true);
           continue;
         }
-        expect(patch.isError).toBeFalsy();
+        expect(patch.isError).toBe(true);
         const json = async (name: string, args = {}) => {
           const result = await client.callTool({ name, arguments: args });
           expect(result.isError).toBeFalsy();
           return JSON.parse((result.content as any)[0].text);
         };
         expect((await json("list_directory")).dirs).toEqual(["Shared"]);
-        expect(await json("search_notes", { query: "updated" })).toMatchObject([{ p: path }]);
+        expect(await json("search_notes", { query: "needle" })).toMatchObject([{ p: path }]);
         expect((await json("get_vault_stats")).notes).toBe(1);
         expect(await json("list_all_tags")).toEqual([{ tag: "shared", count: 1 }]);
         const wiki = await client.callTool({ name: "wiki_link", arguments: { document: "Plan" } });
@@ -556,5 +674,74 @@ test("linked notes respect server opt-in and read-only mode across MCP tools", a
     }
   } finally {
     await rm(external, { recursive: true, force: true });
+  }
+});
+
+test("move_note reports backlinks and ambiguous bare names via MCP without rewriting notes (#274)", async () => {
+  await mkdir(join(testVaultPath, "notes"), { recursive: true });
+  await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+  await writeFile(join(testVaultPath, "notes/Target.md"), "# Target\n");
+  await writeFile(join(testVaultPath, "ref-b.md"), "| [[Target\\|alias]] | and `[[Target]]`\n");
+  await writeFile(join(testVaultPath, "ref-a.md"), "See ![[notes/Target#Sec]]\n");
+  await writeFile(join(testVaultPath, "Archive/excluded.md"), "See [[Target]]\n");
+  await writeFile(join(testVaultPath, "Archive/Target.md"), "# Excluded duplicate\n");
+
+  const { server, client } = await connectClient({ excludePaths: ["Archive"] });
+  try {
+    const { tools } = await client.listTools();
+    const moveTool = tools.find((t) => t.name === "move_note");
+    expect(moveTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
+
+    const moveRes = await client.callTool({
+      name: "move_note",
+      arguments: {
+        oldPath: join(testVaultPath, "notes/Target.md"),
+        newPath: join(testVaultPath, "notes/Renamed.md"),
+      },
+    });
+    expect(moveRes.isError).toBeFalsy();
+    const text = (moveRes.content as any)[0].text as string;
+    expect(text).not.toContain(testVaultPath);
+    const payload = JSON.parse(text);
+    expect(payload.success).toBe(true);
+    expect(payload.linkedFrom).toEqual(["ref-a.md", "ref-b.md"]);
+    expect(payload.ambiguousLinksSkipped).toBeUndefined();
+
+    // Report-only: referrers untouched.
+    expect(await readFile(join(testVaultPath, "ref-a.md"), "utf8")).toBe("See ![[notes/Target#Sec]]\n");
+    expect(await readFile(join(testVaultPath, "ref-b.md"), "utf8")).toBe("| [[Target\\|alias]] | and `[[Target]]`\n");
+
+    // Root duplicate ambiguity via MCP.
+    await writeFile(join(testVaultPath, "Dup.md"), "# Root dup\n");
+    await writeFile(join(testVaultPath, "notes/Dup.md"), "# Nested dup\n");
+    await writeFile(join(testVaultPath, "bare-dup.md"), "See [[Dup]].\n");
+    await writeFile(join(testVaultPath, "qual-dup.md"), "See [[notes/Dup]] and [[Dup]].\n");
+
+    const dupMove = await client.callTool({
+      name: "move_note",
+      arguments: { oldPath: "Dup.md", newPath: "DupMoved.md" },
+    });
+    expect(dupMove.isError).toBeFalsy();
+    const dupPayload = JSON.parse((dupMove.content as any)[0].text);
+    expect(dupPayload.linkedFrom).toEqual([]);
+    expect(dupPayload.ambiguousLinksSkipped).toEqual(["bare-dup.md", "qual-dup.md"]);
+
+    // move_file stays unchanged (no linkedFrom).
+    const moveFileRes = await client.callTool({
+      name: "move_file",
+      arguments: {
+        oldPath: "notes/Renamed.md",
+        newPath: "notes/Final.md",
+        confirmOldPath: "notes/Renamed.md",
+        confirmNewPath: "notes/Final.md",
+      },
+    });
+    expect(moveFileRes.isError).toBeFalsy();
+    const moveFilePayload = JSON.parse((moveFileRes.content as any)[0].text);
+    expect(moveFilePayload.linkedFrom).toBeUndefined();
+    expect(moveFilePayload.ambiguousLinksSkipped).toBeUndefined();
+  } finally {
+    await client.close();
+    await server.close();
   }
 });

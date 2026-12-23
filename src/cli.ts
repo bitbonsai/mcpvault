@@ -2,6 +2,7 @@ export interface ParsedCliArgs {
   vaultPathArg: string;
   readOnly: boolean;
   followSymlinks: boolean;
+  disabledTools: string[];
   excludePaths: string[];
 }
 
@@ -13,6 +14,7 @@ export interface ParsedCliArgs {
 export function parseCliArgs(args: string[]): ParsedCliArgs {
   const pathArgs: string[] = [];
   const excludePaths: string[] = [];
+  const disabledTools = new Set<string>();
   let readOnly = false;
   let followSymlinks = false;
 
@@ -37,6 +39,21 @@ export function parseCliArgs(args: string[]): ParsedCliArgs {
       }
       if (flag === "--read-only") readOnly = enabled;
       else followSymlinks = enabled;
+      continue;
+    }
+
+    if (arg === "--disable-tools" || arg.startsWith("--disable-tools=")) {
+      const value = arg === "--disable-tools" ? args[++index] : arg.slice("--disable-tools=".length);
+      if (!value || value.trim().startsWith("--")) {
+        throw new Error("--disable-tools requires a comma-separated list of tool names");
+      }
+      for (const entry of value.split(",")) {
+        const name = entry.trim();
+        if (!name) {
+          throw new Error("--disable-tools cannot contain empty tool names");
+        }
+        disabledTools.add(name);
+      }
       continue;
     }
 
@@ -66,6 +83,7 @@ export function parseCliArgs(args: string[]): ParsedCliArgs {
     vaultPathArg: pathArgs.join(" ").trim(),
     readOnly,
     followSymlinks,
+    disabledTools: [...disabledTools],
     excludePaths,
   };
 }

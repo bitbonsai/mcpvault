@@ -260,13 +260,25 @@ The CLI also accepts `--read-only true` and `--read-only=true` for configuration
 
 **Following symlinks:**
 
-Add `--follow-symlinks` to include linked files and directories in vault scans and allow access to external notes through their vault paths. For example, if `Shared` links to an external folder, use `Shared/Plan.md` to read or edit its `Plan.md`. Writes can change files outside the vault. Enable this only for trusted links, or combine it with `--read-only` to prevent changes.
+Add `--follow-symlinks` to include linked files and directories in vault scans and allow access to external notes through their vault paths. For example, if `Shared` links to an external folder, use `Shared/Plan.md` to read its `Plan.md`. External targets remain read-only.
 
 The default is `false`. The CLI also accepts `--follow-symlinks true` and `--follow-symlinks=true`. In code, use `createServer(vaultPath, { followSymlinks: true })`.
 
-**Default search and listing exclusions:**
+**Disable individual tools**
 
-Repeat `--exclude <subtree>` to hide vault-relative folders from `search_notes` and `list_directory` in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
+To keep `write_note` and `patch_note` available while blocking deletion and moves, run
+
+```bash
+npx @bitbonsai/mcpvault ./Vault --disable-tools delete_note,move_note,move_file
+```
+
+All tools are enabled by default. Disabled tools disappear from discovery and direct calls return an error. Use `--disable-tools LIST` or `--disable-tools=LIST` with comma-separated, case-sensitive names. You can repeat the flag. Empty entries and unknown names stop the server at startup.
+
+Restrictions add up. For example, `--read-only --disable-tools search_notes` blocks all mutations and also disables `search_notes`. Disabling one tool does not restrict other tools with overlapping capabilities (for example, `read_multiple_notes` and `wiki_link` still read notes if only `read_note` is disabled, and `write_note` can still overwrite a note's contents if `delete_note` is disabled).
+
+**Default search and vault-walk exclusions:**
+
+Repeat `--exclude <subtree>` to hide vault-relative folders from `search_notes`, `list_directory`, `get_vault_stats`, `list_all_tags`, `wiki_link`, and `move_note` backlink scans in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
 
 ```json
 "args": [
@@ -798,9 +810,14 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
   "success": true,
   "oldPath": "drafts/article.md",
   "newPath": "published/article.md",
-  "message": "Successfully moved note from drafts/article.md to published/article.md"
+  "message": "Successfully moved note from drafts/article.md to published/article.md. 1 note still links to the old path (linkedFrom).",
+  "linkedFrom": ["Index.md"]
 }
 ```
+
+`move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
+
+The scan skips excluded subtrees and symlinks. `backlinkScanIncomplete: true` means the move succeeded but the scan could not check every eligible file. Results may be partial.
 
 ### `move_file`
 

@@ -247,6 +247,7 @@ export class SearchService {
 
       for (const entry of entries) {
         const entryRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex))) continue;
         const fullPath = join(dirPath, entry.name);
 
         let kind: Pick<typeof entry, 'isDirectory' | 'isFile'> = entry;
@@ -261,14 +262,14 @@ export class SearchService {
               if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote)) continue;
               kind = await stat(fullPath);
             }
-          } catch {
-            continue;
+          } catch (error) {
+            if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+            throw error;
           }
           if (ancestors.has(realPath)) continue;
         }
         if (kind.isDirectory()) {
           if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
-          if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex))) continue;
           if (
             normalizedPrefix &&
             !isUnderSubtree(entryRelative, normalizedPrefix) &&
@@ -288,8 +289,8 @@ export class SearchService {
           markdownFiles.push(...subFiles);
         }
       }
-    } catch {
-      // Skip directories that can't be read
+    } catch (error) {
+      if (!relativePath || !['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     }
 
     return markdownFiles;

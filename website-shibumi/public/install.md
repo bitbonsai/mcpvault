@@ -109,9 +109,17 @@ Add `--read-only` after the vault path to expose only read tools. Mutating tools
 
 The CLI also accepts `--read-only true` and `--read-only=true` for configuration systems that require explicit boolean values. Omit the option, or set it to `false`, for normal read/write access.
 
+### Optional tool exclusions
+
+Pass `--disable-tools LIST` (or `--disable-tools=LIST`) with comma-separated, case-sensitive tool names to hide and reject specific tools while keeping others available. Repeatable, and works alongside `--read-only`. Unknown or empty names fail at startup.
+
+```json
+"args": ["@bitbonsai/mcpvault@latest", "/path/to/your/vault", "--disable-tools", "delete_note,move_note,move_file"]
+```
+
 ### Optional default exclusions
 
-Repeat `--exclude <subtree>` to hide vault-relative folders from search and directory listings in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
+Repeat `--exclude <subtree>` to hide vault-relative folders from search, directory listings, stats, tags, and wiki links in every session. Per-call `excludePaths` add to these defaults. Direct read and write tools remain available for excluded paths.
 
 ```json
 "args": ["@bitbonsai/mcpvault@latest", "/path/to/your/vault", "--exclude", "Archive", "--exclude", "Snapshots/Old"]

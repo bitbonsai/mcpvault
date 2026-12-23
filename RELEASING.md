@@ -60,7 +60,21 @@ npm view @bitbonsai/mcpvault version
 (cd "$(mktemp -d)" && npx --yes "@bitbonsai/mcpvault@$VERSION" --version)
 ```
 
-Confirm the GitHub Release tag, npm version, installed CLI version, and website release copy all agree before considering the release complete.
+Confirm the GitHub Release tag, npm version, and installed CLI version all agree.
+
+## 5. Deploy the website
+
+Publish the updated website to `mcpvault.org`:
+
+```bash
+npm run ship -- --yes
+```
+
+Verify the live homepage (`https://mcpvault.org/`), `/install/`, and `/index.md` reflect the new version and release copy.
+
+## 6. Thank contributors
+
+Leave a short comment on each merged community PR and resolved issue included in the release, thanking the author and linking to the GitHub Release tag.
 
 ## Failure handling
 

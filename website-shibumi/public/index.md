@@ -11,11 +11,11 @@ MCPVault reads, searches, and edits local vault files. Obsidian can stay closed,
 
 ## Announcement
 
-- MCPVault is over 60% faster. 2.8× faster search, 2.9× faster tags, 4.2× faster stats. No index. See [benchmarks](https://mcpvault.org/benchmarks.md).
 - The [Obsidian skill](/skill.md) routes file operations to MCPVault, app actions to Obsidian CLI, and sync tasks to Git.
 
 ## Recent Updates
 
+- **v0.20.0 (December 2026):** Added `--disable-tools` to hide and block individual MCP tools ([#319](https://github.com/bitbonsai/mcpvault/issues/319), thanks [@mvanhorn](https://github.com/mvanhorn)). `move_note` now reports affected wikilinks in `linkedFrom` without rewriting notes ([#274](https://github.com/bitbonsai/mcpvault/issues/274), thanks [@pereirapablo](https://github.com/pereirapablo)). Vault walks skip unreadable folders and honor `--exclude` ([#318](https://github.com/bitbonsai/mcpvault/issues/318), thanks [@SomSamantray](https://github.com/SomSamantray)).
 - **v0.19.1 (December 2026):** All 18 tools now declare MCP annotations ([#164](https://github.com/bitbonsai/mcpvault/pull/164), thanks [@badigit](https://github.com/badigit)). Fixed Windows drive/share root vaults ([#281](https://github.com/bitbonsai/mcpvault/issues/281), thanks [@jordanbedford](https://github.com/jordanbedford)) and rejected outside absolute paths ([#311](https://github.com/bitbonsai/mcpvault/issues/311)).
 - **v0.19.0 (December 2026):** Over 60% faster vault scans (2.8× faster search, 2.9× faster tags, 4.2× faster stats). Safer atomic moves, runtime validation for destructive options, physical search line numbers, and frontmatter-only tag edits. ([#275](https://github.com/bitbonsai/mcpvault/issues/275))
 - **v0.18.9 (December 2026):** `list_all_tags` takes optional `limit` and `minCount` for large vaults. Obsidian links in tool results now open the note on macOS and Linux. ([#291](https://github.com/bitbonsai/mcpvault/issues/291), [#283](https://github.com/bitbonsai/mcpvault/issues/283), thanks [@bayamo](https://github.com/bayamo))

@@ -38,6 +38,25 @@ interface Update {
 
 const OLDER_UPDATES: Update[] = [
   {
+    version: "v0.19.1",
+    date: "December 2026",
+    body: (
+      <>
+        All 18 tools now declare MCP annotations (
+        <a href="https://github.com/bitbonsai/mcpvault/pull/164" target="_blank" rel="noopener noreferrer">#164</a>
+        , thanks{" "}
+        <a href="https://github.com/badigit" target="_blank" rel="noopener noreferrer">@badigit</a>
+        ). Fixed Windows drive/share root vaults (
+        <a href="https://github.com/bitbonsai/mcpvault/issues/281" target="_blank" rel="noopener noreferrer">#281</a>
+        , thanks{" "}
+        <a href="https://github.com/jordanbedford" target="_blank" rel="noopener noreferrer">@jordanbedford</a>
+        ) and rejected outside absolute paths (
+        <a href="https://github.com/bitbonsai/mcpvault/issues/311" target="_blank" rel="noopener noreferrer">#311</a>
+        ).
+      </>
+    ),
+  },
+  {
     version: "v0.19.0",
     date: "December 2026",
     body: (
@@ -594,7 +613,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.19.1</span>
+              Recent updates <span class="version-pill">v0.20.0</span>
             </h3>
             <button
               type="button"
@@ -620,16 +639,19 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
-            <span class="entry-version">v0.19.1 (December 2026):</span> All 18 tools now declare MCP annotations (
-            <a href="https://github.com/bitbonsai/mcpvault/pull/164" target="_blank" rel="noopener noreferrer">#164</a>
+            <span class="entry-version">v0.20.0 (December 2026):</span> Added{" "}
+            <code>--disable-tools</code> to hide and block individual MCP tools (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/319" target="_blank" rel="noopener noreferrer">#319</a>
             , thanks{" "}
-            <a href="https://github.com/badigit" target="_blank" rel="noopener noreferrer">@badigit</a>
-            ). Fixed Windows drive/share root vaults (
-            <a href="https://github.com/bitbonsai/mcpvault/issues/281" target="_blank" rel="noopener noreferrer">#281</a>
+            <a href="https://github.com/mvanhorn" target="_blank" rel="noopener noreferrer">@mvanhorn</a>
+            ). <code>move_note</code> now reports affected wikilinks in <code>linkedFrom</code> without rewriting notes (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/274" target="_blank" rel="noopener noreferrer">#274</a>
             , thanks{" "}
-            <a href="https://github.com/jordanbedford" target="_blank" rel="noopener noreferrer">@jordanbedford</a>
-            ) and rejected outside absolute paths (
-            <a href="https://github.com/bitbonsai/mcpvault/issues/311" target="_blank" rel="noopener noreferrer">#311</a>
+            <a href="https://github.com/pereirapablo" target="_blank" rel="noopener noreferrer">@pereirapablo</a>
+            ). Vault walks skip unreadable folders and honor <code>--exclude</code> (
+            <a href="https://github.com/bitbonsai/mcpvault/issues/318" target="_blank" rel="noopener noreferrer">#318</a>
+            , thanks{" "}
+            <a href="https://github.com/SomSamantray" target="_blank" rel="noopener noreferrer">@SomSamantray</a>
             ).
           </p>
 

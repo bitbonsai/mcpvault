@@ -1,4 +1,4 @@
-import { join, resolve, relative, dirname, extname, isAbsolute, sep } from 'path';
+import { join, resolve, relative, dirname, extname, isAbsolute, posix, sep } from 'path';
 import { homedir } from 'os';
 import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -7,6 +7,7 @@ import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
+import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile } from './wikilink/backlinks.js';
 import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, NoteInfoError, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
 
 /**
@@ -73,6 +74,22 @@ const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
 const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+
+export function normalizeSubtree(path: string): string {
+  const relativePath = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const normalizedPath = posix.normalize(relativePath);
+  if (normalizedPath === '.') return '';
+  return normalizedPath.endsWith('/') ? normalizedPath.slice(0, -1) : normalizedPath;
+}
+
+function isExcludedSubtree(relativePath: string, normalizedExcludes: string[]): boolean {
+  return normalizedExcludes.some(ex => relativePath === ex || relativePath.startsWith(`${ex}/`));
+}
+
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'EACCES' || code === 'EPERM';
+}
 
 function extractFrontmatterTags(frontmatter: Record<string, any> | undefined): string[] {
   const raw = frontmatter?.tags;
@@ -188,7 +205,7 @@ export class FileSystemService {
     return p;
   }
 
-  private resolvePath(relativePath: string, returnCanonicalTarget = false): string {
+  private resolvePath(relativePath: string, returnCanonicalTarget = false, mutation = returnCanonicalTarget): string {
     const normalizedPath = this.normalizePath(relativePath);
 
     // A drive-qualified or still-absolute path ("C:/outside/x.md") is not
@@ -204,6 +221,12 @@ export class FileSystemService {
       throw new Error(`Path traversal not allowed: ${relativePath}. Paths must be within the vault directory.`);
     }
 
+    // Moves and deletes operate on the directory entry itself. A link inside
+    // an external directory can point back into the vault.
+    if (mutation && !returnCanonicalTarget && fullPath !== this.vaultPath) {
+      this.resolvePath(relative(this.vaultPath, dirname(fullPath)), false, true);
+    }
+
     // Walk missing parents to the nearest existing ancestor, without following dangling links.
     let candidate = fullPath;
     while (true) {
@@ -213,7 +236,7 @@ export class FileSystemService {
         // opens node_modules. native returns the on-disk name the deny-list needs.
         const realPath = realpathSync.native(candidate);
         const target = resolve(realPath, relative(candidate, fullPath));
-        if (this.followSymlinks && realPath !== candidate) {
+        if (!mutation && this.followSymlinks && realPath !== candidate) {
           const requireNote = returnCanonicalTarget || this.pathFilter.isAllowedNote(normalizedPath);
           if (!isAllowedLinkTarget(this.vaultPath, candidate, target, this.pathFilter, requireNote)) {
             throw new Error(`Access denied: ${relativePath}. The resolved target is restricted.`);
@@ -500,7 +523,7 @@ export class FileSystemService {
 
     try {
       return await this.withPathLock(path, async (fullPath) => {
-        const note = await this.readNote(path);
+        const note = await this.readNote(fullPath);
 
         // Get the full content with frontmatter
         const fullContent = note.originalContent;
@@ -672,7 +695,7 @@ export class FileSystemService {
       };
     }
 
-    const fullPath = this.resolvePath(path);
+    const fullPath = this.resolvePath(path, false, true);
 
     if (!this.pathFilter.isAllowed(path)) {
       return {
@@ -712,6 +735,7 @@ export class FileSystemService {
           };
         }
 
+        this.resolvePath(relative(this.vaultPath, dirname(trashPath)), false, true);
         // Ensure trash directory exists
         await mkdir(dirname(trashPath), { recursive: true });
 
@@ -727,13 +751,7 @@ export class FileSystemService {
           // File does not exist in trash, no collision
         }
 
-        try {
-          await rename(fullPath, finalTrashPath);
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'EXDEV') throw error;
-          await copyFile(fullPath, finalTrashPath, constants.COPYFILE_EXCL);
-          await unlink(fullPath);
-        }
+        await rename(fullPath, finalTrashPath);
 
         return {
           success: true,
@@ -785,7 +803,7 @@ export class FileSystemService {
     }
   }
 
-  async moveNote(params: MoveNoteParams): Promise<MoveResult> {
+  async moveNote(params: MoveNoteParams, excludePaths?: string[]): Promise<MoveResult> {
     const { overwrite = false } = params;
     const oldPath = this.normalizePath(params.oldPath);
     const newPath = this.normalizePath(params.newPath);
@@ -808,8 +826,8 @@ export class FileSystemService {
       };
     }
 
-    const oldFullPath = this.resolvePath(oldPath);
-    const newFullPath = this.resolvePath(newPath);
+    const oldFullPath = this.resolvePath(oldPath, false, true);
+    const newFullPath = this.resolvePath(newPath, false, true);
 
     // Directories fall through to the directory errors below.
     for (const [path, fullPath] of [[oldPath, oldFullPath], [newPath, newFullPath]] as const) {
@@ -913,11 +931,67 @@ export class FileSystemService {
       // Delete the source file
       await unlink(oldFullPath);
 
+      const canonicalOldPath = relative(this.vaultPath, oldFullPath).replace(/\\/g, '/');
+      const canonicalNewPath = relative(this.vaultPath, newFullPath).replace(/\\/g, '/');
+
+      let scan: {
+        linkedFrom: string[];
+        ambiguousLinksSkipped: string[];
+        incomplete: boolean;
+        unreadableDirs: number;
+        unreadableFiles: number;
+        oldFilename: string;
+      };
+      try {
+        scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths);
+      } catch {
+        const oldFilename = canonicalOldPath.slice(canonicalOldPath.lastIndexOf('/') + 1);
+        scan = {
+          linkedFrom: [],
+          ambiguousLinksSkipped: [],
+          incomplete: true,
+          unreadableDirs: 0,
+          unreadableFiles: 0,
+          oldFilename,
+        };
+      }
+
+      const notes: string[] = [];
+      if (scan.linkedFrom.length > 0) {
+        const n = scan.linkedFrom.length;
+        notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
+      }
+      if (scan.ambiguousLinksSkipped.length > 0) {
+        const n = scan.ambiguousLinksSkipped.length;
+        notes.push(
+          `skipped ambiguous bare links in ${n} ${n === 1 ? 'note' : 'notes'} (ambiguousLinksSkipped) because another note is still named ${scan.oldFilename}`
+        );
+      }
+      if (scan.incomplete) {
+        const skipped: string[] = [];
+        if (scan.unreadableDirs > 0) {
+          skipped.push(`${scan.unreadableDirs} unreadable ${scan.unreadableDirs === 1 ? 'directory' : 'directories'}`);
+        }
+        if (scan.unreadableFiles > 0) {
+          skipped.push(`${scan.unreadableFiles} unreadable ${scan.unreadableFiles === 1 ? 'file' : 'files'}`);
+        }
+        const detail = skipped.length > 0 ? ` (${skipped.join(', ')} skipped)` : '';
+        notes.push(`backlink scan was incomplete${detail}; results may be partial`);
+      }
+
+      const baseMessage = `Successfully moved note from ${oldPath} to ${newPath}`;
+      const suffix = notes.length > 0
+        ? `. ${notes[0]!.charAt(0).toUpperCase()}${notes[0]!.slice(1)}${notes.length > 1 ? `; ${notes.slice(1).join('; ')}` : ''}.`
+        : '';
+
       return {
         success: true,
         oldPath,
         newPath,
-        message: `Successfully moved note from ${oldPath} to ${newPath}`
+        message: `${baseMessage}${suffix}`,
+        linkedFrom: scan.linkedFrom,
+        ...(scan.ambiguousLinksSkipped.length > 0 && { ambiguousLinksSkipped: scan.ambiguousLinksSkipped }),
+        ...(scan.incomplete && { backlinkScanIncomplete: true }),
       };
 
     } catch (error) {
@@ -928,6 +1002,126 @@ export class FileSystemService {
         message: `Failed to move note: ${error instanceof Error ? error.message : 'Unknown error'}`
       };
     }
+  }
+
+  private async findBacklinksForMove(
+    oldRelPath: string,
+    newRelPath: string,
+    excludePaths?: string[]
+  ): Promise<{
+    linkedFrom: string[];
+    ambiguousLinksSkipped: string[];
+    incomplete: boolean;
+    unreadableDirs: number;
+    unreadableFiles: number;
+    oldFilename: string;
+  }> {
+    const spec = buildMoveTargetSpec(oldRelPath, newRelPath);
+    if (spec.qualifiedTargets.size === 0 && spec.bareUnchanged) {
+      return {
+        linkedFrom: [],
+        ambiguousLinksSkipped: [],
+        incomplete: false,
+        unreadableDirs: 0,
+        unreadableFiles: 0,
+        oldFilename: spec.oldFilename,
+      };
+    }
+
+    const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
+    const markdownFiles: string[] = [];
+    let hasDuplicateOldBasename = false;
+    let unreadableDirs = 0;
+    let unreadableFiles = 0;
+
+    const scanDirectory = async (dirPath: string, relativePath: string = ''): Promise<void> => {
+      let entries;
+      try {
+        // Validate literal directory entries, not trimmed user arguments.
+        if (this.resolvePath(dirPath) !== dirPath) {
+          unreadableDirs++;
+          return;
+        }
+        entries = await readdir(dirPath, { withFileTypes: true });
+      } catch {
+        unreadableDirs++;
+        return;
+      }
+
+      const subDirs: Promise<void>[] = [];
+
+      for (const entry of entries) {
+        // Never follow symlinks during vault-wide scans: avoids vault escapes,
+        // restricted/--exclude aliases, loops, and duplicate alias paths.
+        if (entry.isSymbolicLink()) continue;
+
+        const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        if (isExcludedSubtree(entryRelativePath, normalizedExcludes)) continue;
+
+        const fullEntryPath = join(dirPath, entry.name);
+
+        if (entry.isDirectory()) {
+          if (!this.pathFilter.isAllowedForListing(entryRelativePath)) continue;
+          subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
+        } else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+          if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
+            hasDuplicateOldBasename = true;
+          }
+          if (isMarkdownFile(entry.name)) {
+            markdownFiles.push(entryRelativePath);
+          }
+        }
+      }
+
+      if (subDirs.length > 0) {
+        await Promise.all(subDirs);
+      }
+    };
+
+    await scanDirectory(this.vaultPath);
+
+    const linkedFrom: string[] = [];
+    const ambiguousLinksSkipped: string[] = [];
+    const BATCH_SIZE = 32;
+
+    for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
+      const batch = markdownFiles.slice(i, i + BATCH_SIZE);
+      const contents = await Promise.all(
+        batch.map(async (file) => {
+          try {
+            // An absolute path preserves a leading space in the first component.
+            const fullPath = join(this.vaultPath, file);
+            if (this.resolvePath(fullPath) === fullPath) return await readFile(fullPath, 'utf-8');
+          } catch {
+            // A failed scan must not turn a completed move into a failed move.
+          }
+          unreadableFiles++;
+          return null;
+        })
+      );
+
+      for (let j = 0; j < batch.length; j++) {
+        const content = contents[j];
+        if (content === null || content === undefined) continue;
+
+        const { needsRepair, hasAmbiguousBare } = classifyNoteLinks(
+          content,
+          spec,
+          hasDuplicateOldBasename
+        );
+        if (needsRepair) linkedFrom.push(batch[j]!);
+        if (hasAmbiguousBare) ambiguousLinksSkipped.push(batch[j]!);
+      }
+    }
+
+    return {
+      linkedFrom: linkedFrom.sort(),
+      ambiguousLinksSkipped: ambiguousLinksSkipped.sort(),
+      incomplete: unreadableDirs > 0 || unreadableFiles > 0,
+      unreadableDirs,
+      unreadableFiles,
+      oldFilename: spec.oldFilename,
+    };
   }
 
   async moveFile(params: MoveFileParams): Promise<MoveResult> {
@@ -975,8 +1169,8 @@ export class FileSystemService {
       };
     }
 
-    const oldFullPath = this.resolvePath(oldPath);
-    const newFullPath = this.resolvePath(newPath);
+    const oldFullPath = this.resolvePath(oldPath, false, true);
+    const newFullPath = this.resolvePath(newPath, false, true);
 
     if (oldFullPath === newFullPath) {
       return {
@@ -1148,7 +1342,7 @@ export class FileSystemService {
     }
 
     return this.withPathLock(path, async (fullPath) => {
-      const note = await this.readNote(path);
+      const note = await this.readNote(fullPath);
       const newFrontmatter = merge
         ? { ...note.frontmatter, ...frontmatter }
         : frontmatter;
@@ -1246,22 +1440,17 @@ export class FileSystemService {
     }
 
     try {
-      return await this.withPathLock(path, async (fullPath) => {
+      if (operation === 'list') {
         const note = await this.readNote(path);
         const fmTags = extractFrontmatterTags(note.frontmatter);
+        const allTags = [...new Set([...fmTags, ...extractInlineTags(note.content)])];
+        return { path, operation, tags: allTags, success: true };
+      }
 
-        if (operation === 'list') {
-          const allTags = [...new Set([...fmTags, ...extractInlineTags(note.content)])];
-          return {
-            path,
-            operation,
-            tags: allTags,
-            success: true
-          };
-        }
-
+      return await this.withPathLock(path, async (fullPath) => {
+        const note = await this.readNote(fullPath);
         // Mutations only touch frontmatter tags; inline #tags in the body stay untouched (#275).
-        let newTags = [...fmTags];
+        let newTags = extractFrontmatterTags(note.frontmatter);
 
         if (operation === 'add') {
           for (const tag of tags) {
@@ -1326,6 +1515,17 @@ export class FileSystemService {
     return this.vaultPath;
   }
 
+  private async readDirectoryEntries(dirPath: string, relativePath: string) {
+    try {
+      return await readdir(dirPath, { withFileTypes: true });
+    } catch (error) {
+      if (relativePath !== '' && isPermissionError(error)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   /**
    * Resolve an Obsidian wiki link name to its vault-relative paths.
    * Scans the vault for exact filename matches (name + .md).
@@ -1341,7 +1541,7 @@ export class FileSystemService {
    *
    * Throws only on caller misuse (empty name).
    */
-  async findPathForWikiLink(wikiLinkName: string): Promise<string[]> {
+  async findPathForWikiLink(wikiLinkName: string, excludePaths?: string[]): Promise<string[]> {
     if (!wikiLinkName.trim()) {
       throw new Error('Empty wiki link — provide a document name inside [[ ]].');
     }
@@ -1349,7 +1549,7 @@ export class FileSystemService {
     const isPathQualified = wikiLinkName.includes('/');
     const matches: string[] = [];
 
-    await this.scanNotes((_fullPath, path, name) => {
+    await this.scanNotes(excludePaths, (_fullPath, path, name) => {
       if ((isPathQualified ? path : name) === normalizedName) matches.push(path);
     });
 
@@ -1462,13 +1662,17 @@ export class FileSystemService {
     return lines.slice(clampedStart - 1, clampedEnd).join('\n');
   }
 
-  private async scanNotes(onNote: (fullPath: string, path: string, name: string) => void) {
+  private async scanNotes(excludePaths: string[] | undefined, onNote: (fullPath: string, path: string, name: string) => void) {
+    const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
     let totalFolders = 0;
     const scan = async (dir: string, base: string, ancestors: Set<string> | undefined): Promise<void> => {
-      const entries = await readdir(dir, { withFileTypes: true });
+      const entries = await this.readDirectoryEntries(dir, base);
+      if (!entries) return;
+      if (base) totalFolders++;
       const subDirs: Promise<void>[] = [];
       for (const entry of entries) {
         const path = base ? `${base}/${entry.name}` : entry.name;
+        if (isExcludedSubtree(path, normalizedExcludes)) continue;
         const fullPath = join(dir, entry.name);
         let kind: Pick<typeof entry, 'isDirectory' | 'isFile'> = entry;
         let realPath = fullPath;
@@ -1481,14 +1685,14 @@ export class FileSystemService {
               if (!isAllowedLinkTarget(this.vaultPath, fullPath, realPath, this.pathFilter, requireNote)) continue;
               kind = await stat(fullPath);
             }
-          } catch {
-            continue;
+          } catch (error) {
+            if (['ENOENT', 'ELOOP', 'ENOTDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+            throw error;
           }
           if (ancestors.has(realPath)) continue;
         }
         if (kind.isDirectory()) {
           if (!ancestors && !this.pathFilter.isAllowedForListing(path)) continue;
-          totalFolders++;
           subDirs.push(scan(fullPath, path, ancestors && new Set([...ancestors, realPath])));
         } else if (kind.isFile() && this.pathFilter.isAllowedNote(path)) {
           onNote(fullPath, path, entry.name);
@@ -1500,11 +1704,12 @@ export class FileSystemService {
     return totalFolders;
   }
 
-  async getVaultStats(recentCount: number = 5): Promise<VaultStats> {
+  async getVaultStats(recentCount: number = 5, excludePaths?: string[]): Promise<VaultStats> {
+    let totalNotes = 0;
     let totalSize = 0;
     const noteFiles: Array<{ fullPath: string; relativePath: string }> = [];
 
-    const totalFolders = await this.scanNotes((fullPath, relativePath) => {
+    const totalFolders = await this.scanNotes(excludePaths, (fullPath, relativePath) => {
       noteFiles.push({ fullPath, relativePath });
     });
 
@@ -1512,9 +1717,21 @@ export class FileSystemService {
     const BATCH_SIZE = 32;
     for (let i = 0; i < noteFiles.length; i += BATCH_SIZE) {
       const batch = noteFiles.slice(i, i + BATCH_SIZE);
-      const statsList = await Promise.all(batch.map(f => stat(f.fullPath)));
+      const statsList = await Promise.all(
+        batch.map(f =>
+          stat(f.fullPath).catch((err: unknown) => {
+            const code = (err as NodeJS.ErrnoException | null)?.code;
+            if (isPermissionError(err) || code === 'ENOENT') {
+              return null;
+            }
+            throw err;
+          })
+        )
+      );
       for (let j = 0; j < batch.length; j++) {
-        const stats = statsList[j]!;
+        const stats = statsList[j];
+        if (!stats) continue;
+        totalNotes++;
         totalSize += stats.size;
         const fileInfo = { path: batch[j]!.relativePath, modified: stats.mtime.getTime() };
         const insertIndex = recentFiles.findIndex(f => f.modified < fileInfo.modified);
@@ -1528,18 +1745,18 @@ export class FileSystemService {
     }
 
     return {
-      totalNotes: noteFiles.length,
+      totalNotes,
       totalFolders,
       totalSize,
       recentlyModified: recentFiles
     };
   }
 
-  async listAllTags(options: { limit?: number | undefined; minCount?: number | undefined } = {}): Promise<Array<{ tag: string; count: number }>> {
+  async listAllTags(options: { limit?: number | undefined; minCount?: number | undefined; excludePaths?: string[] | undefined } = {}): Promise<Array<{ tag: string; count: number }>> {
     const tagCounts = new Map<string, number>();
     const notePaths: string[] = [];
 
-    await this.scanNotes(fullPath => notePaths.push(fullPath));
+    await this.scanNotes(options.excludePaths, fullPath => notePaths.push(fullPath));
 
     const BATCH_SIZE = 32;
     for (let i = 0; i < notePaths.length; i += BATCH_SIZE) {

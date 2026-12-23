@@ -16,7 +16,6 @@ import { Hero } from "../components/Hero";
 import { Nav } from "../components/Nav";
 import { NewsletterSignup } from "../components/NewsletterSignup";
 import { SecurityCallout } from "../components/SecurityCallout";
-import { SpecPreviewCallout } from "../components/SpecPreviewCallout";
 import { UpdateCallout } from "../components/UpdateCallout";
 import { Layout } from "../layouts/Layout";
 
@@ -32,7 +31,6 @@ export function HomePage({ currentPath, version, turnstileSiteKey }: HomePagePro
       <Nav currentPath={currentPath} version={version} />
 
       <main id="main-content">
-        <SpecPreviewCallout />
         <Hero version={version} />
         <UpdateCallout />
         <SecurityCallout />

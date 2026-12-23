@@ -60,10 +60,9 @@ describe("GET / (HTML)", () => {
     expect(body.slice(anchorStart, npmDownloadsAnchor)).toContain('href="https://www.npmjs.com/package/@bitbonsai/mcpvault"');
   });
 
-  test("renders SpecPreviewCallout, UpdateCallout, and NewsletterSignup", async () => {
+  test("renders UpdateCallout and NewsletterSignup without the retired banner", async () => {
     const body = await (await app.request("/")).text();
-    expect(body).toContain('data-component="spec-preview-callout"');
-    expect(body).toContain("over 60% faster");
+    expect(body).not.toContain('data-component="spec-preview-callout"');
     expect(body).toContain('data-component="update-callout"');
     expect(body).toContain("Recent updates");
     expect(body).toContain('data-component="newsletter-signup"');
