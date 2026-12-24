@@ -2796,6 +2796,18 @@ describe("data integrity and correctness regressions", () => {
     expect(all.map(t => t.tag)).toEqual(expect.arrayContaining(["coffee", "new", "work/project", "home"]));
   });
 
+  test.each(["work, urgent", "work urgent"])("splits a one-line tags value into its tags (%s)", async (value) => {
+    await writeFile(join(testVaultPath, "tags.md"), `---\ntags: ${value}\n---\nBody\n`);
+    expect((await fileSystem.listAllTags()).map(t => t.tag).sort()).toEqual(["urgent", "work"]);
+
+    const added = await fileSystem.manageTags({ path: "tags.md", operation: "add", tags: ["work", "new"] });
+    expect(added.tags).toEqual(["work", "urgent", "new"]);
+
+    const removed = await fileSystem.manageTags({ path: "tags.md", operation: "remove", tags: ["urgent"] });
+    expect(removed.tags).toEqual(["work", "new"]);
+    expect((await fileSystem.readNote("tags.md")).frontmatter.tags).toEqual(["work", "new"]);
+  });
+
   test("write_note append/prepend without frontmatter preserves empty/JSON/BOM headers byte-for-byte", async () => {
     for (const [name, initial] of [
       ["empty.md", "---\n---\nhello\n"],
