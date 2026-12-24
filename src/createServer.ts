@@ -13,6 +13,7 @@ export interface CreateServerOptions {
   frontmatterHandler?: FrontmatterHandler;
   /** Expose read tools only and reject direct calls to mutating tools. */
   readOnly?: boolean;
+  followSymlinks?: boolean;
   /** Tool names to hide and reject in addition to read-only restrictions. */
   disabledTools?: string[];
   /** Vault-relative subtrees hidden from search and directory listings. */
@@ -322,6 +323,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
     pathFilter = new PathFilter(),
     frontmatterHandler = new FrontmatterHandler(),
     readOnly = false,
+    followSymlinks = false,
     disabledTools = [],
     excludePaths = [],
   } = options;
@@ -336,8 +338,8 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
 
   const defaultExcludePaths = mergeExcludePaths([], excludePaths);
   const resolvedVaultPath = resolve(vaultPath);
-  const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
-  const searchService = new SearchService(resolvedVaultPath, pathFilter);
+  const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler, { followSymlinks });
+  const searchService = new SearchService(resolvedVaultPath, pathFilter, { followSymlinks });
 
   const server = new Server({ name, version }, {
     capabilities: { tools: {} },

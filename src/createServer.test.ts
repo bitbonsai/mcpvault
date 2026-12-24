@@ -1,6 +1,6 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createServer, validateDisabledTools } from "./createServer.js";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -631,6 +631,49 @@ test("rejects absolute paths outside the vault and reports vault-relative path f
   } finally {
     await client.close();
     await server.close();
+  }
+});
+
+test("linked notes respect server opt-in and read-only mode across MCP tools", async () => {
+  const external = await mkdtemp(join(tmpdir(), "mcpvault-linked-"));
+  try {
+    await writeFile(join(external, "Plan.md"), "needle #shared");
+    await symlink(external, join(testVaultPath, "Shared"), "dir");
+    const path = "Shared/Plan.md";
+    for (const options of [{}, { followSymlinks: true, readOnly: true }, { followSymlinks: true }]) {
+      const { client, server } = await connectClient(options);
+      try {
+        const read = await client.callTool({ name: "read_note", arguments: { path } });
+        if (!options.followSymlinks) {
+          expect(read.isError).toBe(true);
+          continue;
+        }
+        expect(read.isError).toBeFalsy();
+        expect(JSON.stringify(read.content)).toContain("needle");
+        const patch = await client.callTool({ name: "patch_note", arguments: { path, oldString: "needle", newString: "updated" } });
+        if (options.readOnly) {
+          expect(patch.isError).toBe(true);
+          continue;
+        }
+        expect(patch.isError).toBe(true);
+        const json = async (name: string, args = {}) => {
+          const result = await client.callTool({ name, arguments: args });
+          expect(result.isError).toBeFalsy();
+          return JSON.parse((result.content as any)[0].text);
+        };
+        expect((await json("list_directory")).dirs).toEqual(["Shared"]);
+        expect(await json("search_notes", { query: "needle" })).toMatchObject([{ p: path }]);
+        expect((await json("get_vault_stats")).notes).toBe(1);
+        expect(await json("list_all_tags")).toEqual([{ tag: "shared", count: 1 }]);
+        const wiki = await client.callTool({ name: "wiki_link", arguments: { document: "Plan" } });
+        expect(wiki.structuredContent).toMatchObject({ path });
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  } finally {
+    await rm(external, { recursive: true, force: true });
   }
 });
 

@@ -1,5 +1,7 @@
 import { join, relative, resolve } from 'path';
-import { readFile, readdir } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { isAllowedLinkTarget } from './filesystem.js';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import type { PathFilter } from './pathfilter.js';
 import type { RankCandidate, SearchParams, SearchResult } from './types.js';
 import { generateObsidianUri } from './uri.js';
@@ -15,14 +17,27 @@ function isUnderSubtree(relativePath: string, subtree: string): boolean {
   return relativePath === subtree || relativePath.startsWith(subtree + '/');
 }
 
+export interface SearchServiceOptions {
+  followSymlinks?: boolean;
+}
+
 export class SearchService {
+  private readonly canonicalVault?: string;
   private vaultPath: string;
 
   constructor(
     vaultPath: string,
-    private pathFilter: PathFilter
+    private pathFilter: PathFilter,
+    options?: SearchServiceOptions
   ) {
     this.vaultPath = resolve(vaultPath);
+    if (options?.followSymlinks) {
+      try {
+        this.canonicalVault = realpathSync.native(this.vaultPath);
+      } catch {
+        this.canonicalVault = this.vaultPath;
+      }
+    }
   }
 
   async search(params: SearchParams): Promise<SearchResult[]> {
@@ -220,7 +235,8 @@ export class SearchService {
     dirPath: string,
     relativePath: string = '',
     normalizedPrefix: string = '',
-    normalizedExcludes: string[] = []
+    normalizedExcludes: string[] = [],
+    ancestors = this.canonicalVault ? new Set([this.canonicalVault]) : undefined
   ): Promise<string[]> {
     const markdownFiles: string[] = [];
 
@@ -231,11 +247,29 @@ export class SearchService {
 
       for (const entry of entries) {
         const entryRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex))) continue;
         const fullPath = join(dirPath, entry.name);
 
-        if (entry.isDirectory()) {
+        let kind: Pick<typeof entry, 'isDirectory' | 'isFile'> = entry;
+        let realPath = fullPath;
+        if (ancestors && this.canonicalVault && (entry.isSymbolicLink() || entry.isDirectory())) {
           if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
-          if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex))) continue;
+          try {
+            realPath = realpathSync.native(fullPath);
+            if (entry.isSymbolicLink()) {
+              const candidate = join(this.canonicalVault, entryRelative);
+              const requireNote = this.pathFilter.isAllowedNote(entryRelative);
+              if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote)) continue;
+              kind = await stat(fullPath);
+            }
+          } catch (error) {
+            if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+            throw error;
+          }
+          if (ancestors.has(realPath)) continue;
+        }
+        if (kind.isDirectory()) {
+          if (!this.pathFilter.isAllowedForListing(entryRelative)) continue;
           if (
             normalizedPrefix &&
             !isUnderSubtree(entryRelative, normalizedPrefix) &&
@@ -243,8 +277,9 @@ export class SearchService {
           ) {
             continue;
           }
-          subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes));
-        } else if (entry.isFile() && entry.name.endsWith('.md')) {
+          const branch = ancestors && new Set([...ancestors, realPath]);
+          subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes, branch));
+        } else if (kind.isFile() && entry.name.endsWith('.md')) {
           markdownFiles.push(fullPath);
         }
       }
@@ -254,8 +289,8 @@ export class SearchService {
           markdownFiles.push(...subFiles);
         }
       }
-    } catch {
-      // Skip directories that can't be read
+    } catch (error) {
+      if (!relativePath || !['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     }
 
     return markdownFiles;
