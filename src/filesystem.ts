@@ -73,7 +73,8 @@ function stripAtxClosingSequence(text: string): string {
 const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
-const INLINE_TAG_REGEX = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_/\-]*)/g;
+// Letters of any script, with their combining marks. ZWNJ and ZWJ are part of Persian and Indic words.
+const INLINE_TAG_REGEX = /(?:^|\s)#(\p{L}[\p{L}\p{M}\p{N}_/\-\u200C\u200D]*)/gu;
 
 export function normalizeSubtree(path: string): string {
   const relativePath = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
