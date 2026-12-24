@@ -67,6 +67,8 @@ export interface SearchResult {
 export interface RankCandidate {
     result: SearchResult;
     termFreqs: Map<string, number>;
+    /** Search terms found in the note's title. */
+    titleTerms: Set<string>;
     docLength: number;
 }
 export interface MoveNoteParams {
