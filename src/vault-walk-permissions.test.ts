@@ -41,6 +41,11 @@ import { PathFilter } from "./pathfilter.js";
 
 describe("vault walks handle unreadable directories and files (#318)", () => {
   let vaultPath: string;
+  // FileSystemService canonicalizes the vault root through realpathSync.native
+  // and walks from that resolved path, so the mocked fs calls never see the
+  // lexical mkdtemp path. Block keys must use the resolved root or they never
+  // fire when os.tmpdir() itself goes through a symlink (/tmp, /var/folders).
+  let walkRoot: string;
   let fsService: FileSystemService;
 
   beforeEach(async () => {
@@ -49,6 +54,7 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
     blockedReads.clear();
     vaultPath = await mkdtemp(join(tmpdir(), "mcpvault-walk-perm-"));
     fsService = new FileSystemService(vaultPath, new PathFilter(), new FrontmatterHandler());
+    walkRoot = fsService.getVaultPath();
 
     await mkdir(join(vaultPath, "public"), { recursive: true });
     await mkdir(join(vaultPath, "private"), { recursive: true });
@@ -68,8 +74,8 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   });
 
   test("listAllTags skips EACCES and EPERM subdirectories", async () => {
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
-    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EPERM");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "restricted")), "EPERM");
 
     const tags = await fsService.listAllTags();
     expect(tags).toEqual([
@@ -80,8 +86,8 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   });
 
   test("getVaultStats skips EACCES and EPERM subdirectories and omits them from folder count", async () => {
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
-    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EPERM");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "restricted")), "EPERM");
 
     const stats = await fsService.getVaultStats();
     expect(stats.totalNotes).toBe(2);
@@ -90,9 +96,9 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   });
 
   test("getVaultStats skips files whose stat throws EACCES/EPERM/ENOENT", async () => {
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
-    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EPERM");
-    blockedStats.set(resolve(join(vaultPath, "root.md")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "restricted")), "EPERM");
+    blockedStats.set(resolve(join(walkRoot, "root.md")), "EACCES");
 
     const stats = await fsService.getVaultStats();
     expect(stats.totalNotes).toBe(1);
@@ -100,8 +106,8 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   });
 
   test("findPathForWikiLink skips EACCES and EPERM subdirectories", async () => {
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
-    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EPERM");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "restricted")), "EPERM");
 
     const matches = await fsService.findPathForWikiLink("Target");
     expect(matches).toEqual(["public/Target.md"]);
@@ -111,13 +117,13 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   });
 
   test("non-permission errors and unreadable vault root still throw", async () => {
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EIO");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EIO");
     await expect(fsService.listAllTags()).rejects.toThrow(/EIO/);
     await expect(fsService.getVaultStats()).rejects.toThrow(/EIO/);
     await expect(fsService.findPathForWikiLink("Target")).rejects.toThrow(/EIO/);
 
     blockedDirs.clear();
-    blockedDirs.set(resolve(vaultPath), "EACCES");
+    blockedDirs.set(walkRoot, "EACCES");
     await expect(fsService.listAllTags()).rejects.toThrow(/EACCES/);
     await expect(fsService.getVaultStats()).rejects.toThrow(/EACCES/);
     await expect(fsService.findPathForWikiLink("Target")).rejects.toThrow(/EACCES/);
@@ -126,9 +132,9 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
   test("moveNote reports incomplete backlink scan on unreadable dirs/files without failing the move or leaking absolute paths (#274)", async () => {
     await writeFile(join(vaultPath, "root.md"), "Links to [[Target]].\n");
     await writeFile(join(vaultPath, "public/unreadable.md"), "Links to [[Target]].\n");
-    blockedDirs.set(resolve(join(vaultPath, "private")), "EACCES");
-    blockedDirs.set(resolve(join(vaultPath, "restricted")), "EIO");
-    blockedReads.set(resolve(join(vaultPath, "public/unreadable.md")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "private")), "EACCES");
+    blockedDirs.set(resolve(join(walkRoot, "restricted")), "EIO");
+    blockedReads.set(resolve(join(walkRoot, "public/unreadable.md")), "EACCES");
 
     const moved = await fsService.moveNote({ oldPath: "public/Target.md", newPath: "public/Renamed.md" });
 
@@ -139,10 +145,11 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
     expect(moved.message).toContain("2 unreadable directories");
     expect(moved.message).toContain("1 unreadable file");
     expect(JSON.stringify(moved)).not.toContain(vaultPath);
+    expect(JSON.stringify(moved)).not.toContain(walkRoot);
   });
 
   test("moveNote still succeeds when vault root readdir fails during post-move backlink scan (#274)", async () => {
-    blockedDirs.set(resolve(vaultPath), "EACCES");
+    blockedDirs.set(walkRoot, "EACCES");
 
     const moved = await fsService.moveNote({ oldPath: "public/Target.md", newPath: "public/Renamed.md" });
 
@@ -151,5 +158,6 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
     expect(moved.backlinkScanIncomplete).toBe(true);
     expect(moved.message).toContain("incomplete");
     expect(JSON.stringify(moved)).not.toContain(vaultPath);
+    expect(JSON.stringify(moved)).not.toContain(walkRoot);
   });
 });
