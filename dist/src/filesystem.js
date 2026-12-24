@@ -64,8 +64,11 @@ function stripAtxClosingSequence(text) {
 const VALID_WRITE_MODES = new Set(['overwrite', 'append', 'prepend']);
 const VALID_TRASH_MODES = new Set(['none', 'local', 'system']);
 const VALID_TAG_OPERATIONS = new Set(['add', 'remove', 'list']);
-// Letters of any script, with their combining marks. ZWNJ and ZWJ are part of Persian and Indic words.
-const INLINE_TAG_REGEX = /(?:^|\s)#(\p{L}[\p{L}\p{M}\p{N}_/\-\u200C\u200D]*)/gu;
+// Obsidian's tag format: letters of any script (with their combining marks), digits, _ - /.
+// ZWNJ and ZWJ are part of Persian and Indic words.
+const INLINE_TAG_REGEX = /(?:^|\s)#(?!\p{M})([\p{L}\p{M}\p{N}_/\-\u200C\u200D]+)/gu;
+// A tag made of digits alone, such as #1984, is not a tag.
+const NON_NUMERIC_TAG_REGEX = /[^\p{N}\u200C\u200D]/u;
 export function normalizeSubtree(path) {
     const relativePath = path.trim().replace(/\\/g, '/').replace(/^\/+/, '');
     const normalizedPath = posix.normalize(relativePath);
@@ -95,7 +98,8 @@ function extractInlineTags(content) {
     INLINE_TAG_REGEX.lastIndex = 0;
     let match;
     while ((match = INLINE_TAG_REGEX.exec(content)) !== null) {
-        tags.push(match[1]);
+        if (NON_NUMERIC_TAG_REGEX.test(match[1]))
+            tags.push(match[1]);
     }
     return tags;
 }

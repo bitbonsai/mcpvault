@@ -39,3 +39,9 @@ test("non-ASCII inline tags are counted across the vault, ignoring case", async 
     { tag: "काम", count: 1 }
   ]);
 });
+
+test("inline tags need at least one non-numeric character", async () => {
+  const body = "#1984 #१९८४ #y1984 #2024goals #2024/goals #_draft #-later";
+
+  expect(await inlineTags(body)).toEqual(["y1984", "2024goals", "2024/goals", "_draft", "-later"]);
+});
