@@ -129,18 +129,20 @@ export class SearchService {
         }
         totalDocLength += docLength;
         docCount++;
-        for (const term of scoringTerms) {
-          if (searchIn.includes(term)) {
-            termDocFreq.set(term, (termDocFreq.get(term) || 0) + 1);
-          }
-        }
 
         // Extract title from filename
         const title = relativePath.split('/').pop()?.replace(/\.md$/, '') || relativePath;
 
         // Check filename match (any term)
         const filenameToSearch = caseSensitive ? title : title.toLowerCase();
-        const filenameMatch = terms.some(term => filenameToSearch.includes(term));
+        const titleTerms = new Set(scoringTerms.filter(term => filenameToSearch.includes(term)));
+        const filenameMatch = titleTerms.size > 0;
+
+        for (const term of scoringTerms) {
+          if (titleTerms.has(term) || searchIn.includes(term)) {
+            termDocFreq.set(term, (termDocFreq.get(term) || 0) + 1);
+          }
+        }
 
         // Check content match (any term)
         const termIndices = terms.map(term => searchIn.indexOf(term));
@@ -206,6 +208,7 @@ export class SearchService {
               uri: generateObsidianUri(this.vaultPath, relativePath)
             },
             termFreqs,
+            titleTerms,
             docLength
           });
         }
@@ -280,6 +283,9 @@ export class SearchService {
         const df = termDocFreq.get(term) || 0;
         const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
         score += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * c.docLength / avgdl));
+        // A term in the title counts as much as the body can earn for it, so a
+        // note named after the query is not cut off by notes that mention it.
+        if (c.titleTerms.has(term)) score += idf * (k1 + 1);
       }
       return { score, result: c.result };
     });
