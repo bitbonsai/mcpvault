@@ -45,3 +45,15 @@ test("inline tags need at least one non-numeric character", async () => {
 
   expect(await inlineTags(body)).toEqual(["y1984", "2024goals", "2024/goals", "_draft", "-later"]);
 });
+
+test("inline tags may contain emoji", async () => {
+  const body = "#🚀 #idea💡 #👩‍💻 #👍🏽 #🇧🇩 #❤️ #1️⃣";
+
+  expect(await inlineTags(body)).toEqual(["🚀", "idea💡", "👩‍💻", "👍🏽", "🇧🇩", "❤️", "1️⃣"]);
+});
+
+test("punctuation ends a tag and a keycap # is not one", async () => {
+  const body = "#done, #next. #later) #ask? #wip: #x|y #a`b #c→d #️⃣ # heading";
+
+  expect(await inlineTags(body)).toEqual(["done", "next", "later", "ask", "wip", "x", "a", "c"]);
+});
