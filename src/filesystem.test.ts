@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach, describe, vi } from "vitest";
 import { FileSystemService, classifyWriteError, isInsideVault } from "./filesystem.js";
 import { PathFilter } from "./pathfilter.js";
-import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink } from "fs/promises";
+import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink, chmod } from "fs/promises";
 import { join, relative, win32, posix } from "path";
 import { tmpdir, homedir } from "os";
 import { existsSync, realpathSync } from "fs";
