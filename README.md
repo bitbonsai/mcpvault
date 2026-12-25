@@ -792,7 +792,8 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
   "arguments": {
     "oldPath": "drafts/article.md",
     "newPath": "published/article.md",
-    "overwrite": false
+    "overwrite": false,
+    "updateLinks": false
   }
 }
 ```
@@ -809,7 +810,9 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
 }
 ```
 
-`move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
+By default (`updateLinks: false`), `move_note` reports affected wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with ambiguous links that could refer to another note of the same name.
+
+Pass `"updateLinks": true` to rewrite unambiguous wikilinks in referring Markdown notes while preserving aliases, headings, embeds, escaped table pipes, line endings, code examples, and escaped literals. Rewritten notes are reported in `linksUpdated`; any partial rewrite failures are reported in `linkUpdateErrors` while `success` remains `true` because the move itself completed.
 
 The scan skips excluded subtrees and symlinks. `backlinkScanIncomplete: true` means the move succeeded but the scan could not check every eligible file. Results may be partial.
 

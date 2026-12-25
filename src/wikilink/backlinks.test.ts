@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildMoveTargetSpec, classifyNoteLinks, extractWikiLinkTargets } from "./backlinks.js";
+import { buildMoveTargetSpec, classifyNoteLinks, extractWikiLinkTargets, rewriteNoteLinks } from "./backlinks.js";
 
 describe("extractWikiLinkTargets", () => {
   test("extracts exact targets, aliases, escaped table pipes, headings, block ids, embeds, and qualified paths", () => {
@@ -156,6 +156,155 @@ describe("classifyNoteLinks", () => {
     expect(classifyNoteLinks("See [[Idea]]", spec, false)).toEqual({
       needsRepair: true,
       hasAmbiguousBare: false,
+    });
+  });
+});
+
+describe("rewriteNoteLinks (#325)", () => {
+  test("mixed CRLF fixture: rewrites unambiguous qualified embed with escaped pipe, preserves ambiguous bare link, escapes, code, and unrelated bytes", () => {
+    const spec = buildMoveTargetSpec("a/Wisp.md", "c/Halo.md");
+    const original = [
+      "| Col | Ref |",
+      "| --- | --- |",
+      "| live | ![[a/Wisp#Sky\\|glow]] |",
+      "| bare | [[Wisp|fog]] |",
+      "| esc  | \\![[a/Wisp#Sky\\|glow]] and \\[[a/Wisp]] |",
+      "| code | `![[a/Wisp#Sky\\|glow]]` |",
+      "```md",
+      "![[a/Wisp#Sky\\|glow]]",
+      "```",
+      "trailing spaces   ",
+      "",
+    ].join("\r\n");
+
+    // Duplicate source (b/Wisp.md) and duplicate destination (b/Halo.md).
+    const withBothDups = rewriteNoteLinks(original, spec, {
+      hasDuplicateOldBasename: true,
+      hasDuplicateNewBasename: true,
+    });
+    expect(withBothDups.changed).toBe(true);
+    expect(withBothDups.rewrittenCount).toBe(1);
+    expect(withBothDups.hasAmbiguousSkipped).toBe(true);
+    expect(withBothDups.hasUnrepaired).toBe(false);
+    expect(withBothDups.content).toBe(
+      original.replace("| live | ![[a/Wisp#Sky\\|glow]] |", "| live | ![[c/Halo#Sky\\|glow]] |")
+    );
+
+    // Without b/Wisp.md, bare alias is unambiguous and qualifies due to b/Halo.md collision.
+    const withoutOldDup = rewriteNoteLinks(original, spec, {
+      hasDuplicateOldBasename: false,
+      hasDuplicateNewBasename: true,
+    });
+    expect(withoutOldDup.changed).toBe(true);
+    expect(withoutOldDup.rewrittenCount).toBe(2);
+    expect(withoutOldDup.hasAmbiguousSkipped).toBe(false);
+    expect(withoutOldDup.hasUnrepaired).toBe(false);
+    expect(withoutOldDup.content).toBe(
+      original
+        .replace("| live | ![[a/Wisp#Sky\\|glow]] |", "| live | ![[c/Halo#Sky\\|glow]] |")
+        .replace("| bare | [[Wisp|fog]] |", "| bare | [[c/Halo|fog]] |")
+    );
+  });
+
+  test("preserves extensions, headings, block ids, aliases, whitespace inside brackets, BOM, frontmatter, and blockquotes", () => {
+    const spec = buildMoveTargetSpec("notes/Old.md", "archive/New.md");
+    const original = [
+      "\ufeff---",
+      'related: "[[Old]]"',
+      "---",
+      "> [!note] [[ notes/Old.md#Part | see [1] ]]",
+      "Block [[Old#^blk1]] and explicit [[Old.md#H1]].",
+    ].join("\r\n");
+
+    const res = rewriteNoteLinks(original, spec, {
+      hasDuplicateOldBasename: false,
+      hasDuplicateNewBasename: false,
+    });
+    expect(res.changed).toBe(true);
+    expect(res.rewrittenCount).toBe(4);
+    expect(res.content).toBe([
+      "\ufeff---",
+      'related: "[[New]]"',
+      "---",
+      "> [!note] [[ archive/New.md#Part | see [1] ]]",
+      "Block [[New#^blk1]] and explicit [[New.md#H1]].",
+    ].join("\r\n"));
+  });
+
+  test("handles root-level moves, root destination collisions, partial scans, same-name folder moves, and extension changes", () => {
+    // Unique root destination rewrites cleanly.
+    const toRoot = buildMoveTargetSpec("a/Old.md", "Halo.md");
+    expect(
+      rewriteNoteLinks("See [[a/Old]] and [[Old|x]]", toRoot, {
+        hasDuplicateOldBasename: false,
+        hasDuplicateNewBasename: false,
+      })
+    ).toEqual({
+      content: "See [[Halo]] and [[Halo|x]]",
+      changed: true,
+      rewrittenCount: 2,
+      hasAmbiguousSkipped: false,
+      hasUnrepaired: false,
+    });
+
+    // Colliding root destination (e.g. b/Halo.md exists) cannot be path-qualified: skip safely.
+    expect(
+      rewriteNoteLinks("See [[a/Old]] and [[Old|x]]", toRoot, {
+        hasDuplicateOldBasename: false,
+        hasDuplicateNewBasename: true,
+      })
+    ).toEqual({
+      content: "See [[a/Old]] and [[Old|x]]",
+      changed: false,
+      rewrittenCount: 0,
+      hasAmbiguousSkipped: true,
+      hasUnrepaired: true,
+    });
+
+    // Partial scan skips bare links but still rewrites path-qualified links to folder destinations.
+    const folderMove = buildMoveTargetSpec("a/Old.md", "c/New.md");
+    expect(
+      rewriteNoteLinks("Bare [[Old]] and qual [[a/Old]]", folderMove, {
+        hasDuplicateOldBasename: false,
+        hasDuplicateNewBasename: false,
+        scanIncomplete: true,
+      })
+    ).toEqual({
+      content: "Bare [[Old]] and qual [[c/New]]",
+      changed: true,
+      rewrittenCount: 1,
+      hasAmbiguousSkipped: true,
+      hasUnrepaired: false,
+    });
+
+    // Same-name folder move skips bare links without touching content.
+    const sameName = buildMoveTargetSpec("inbox/Idea.md", "done/Idea.md");
+    expect(
+      rewriteNoteLinks("Bare [[Idea]] only", sameName, {
+        hasDuplicateOldBasename: false,
+        hasDuplicateNewBasename: false,
+      })
+    ).toEqual({
+      content: "Bare [[Idea]] only",
+      changed: false,
+      rewrittenCount: 0,
+      hasAmbiguousSkipped: false,
+      hasUnrepaired: false,
+    });
+
+    // .md -> .txt rename preserves .txt extension in rewritten target.
+    const extChange = buildMoveTargetSpec("notes/Idea.md", "notes/Idea.txt");
+    expect(
+      rewriteNoteLinks("See [[Idea]] and [[notes/Idea]]", extChange, {
+        hasDuplicateOldBasename: false,
+        hasDuplicateNewBasename: false,
+      })
+    ).toEqual({
+      content: "See [[Idea.txt]] and [[notes/Idea.txt]]",
+      changed: true,
+      rewrittenCount: 2,
+      hasAmbiguousSkipped: false,
+      hasUnrepaired: false,
     });
   });
 });

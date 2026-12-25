@@ -70,7 +70,7 @@ website-shibumi/       # Bun + Hono + TSX website serving mcpvault.org (separate
 | list_directory | List files and folders in the vault |
 | delete_note | Delete a note (requires path confirmation) |
 | search_notes | Full-text search across vault content |
-| move_note | Move or rename a note and report affected wikilinks without rewriting them (`src/wikilink/backlinks.ts`) |
+| move_note | Move or rename a note; reports affected wikilinks by default and supports opt-in unambiguous rewriting via `updateLinks: true` (`src/wikilink/backlinks.ts`) |
 | move_file | Move or rename any file (binary-safe, file-only, requires path confirmation) |
 | read_multiple_notes | Batch read up to 10 notes |
 | update_frontmatter | Safely update YAML frontmatter |
