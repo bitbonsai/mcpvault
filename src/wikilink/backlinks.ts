@@ -4,6 +4,13 @@ const MARKDOWN_EXT_RE = /\.(?:md|markdown)$/i;
 
 export interface MoveTargetSpec {
   oldFilename: string;
+  newFilename: string;
+  newBasename: string;
+  newRelPath: string;
+  newRelNoExt: string;
+  oldIsMd: boolean;
+  newIsMd: boolean;
+  newIsRoot: boolean;
   needle: string;
   bareTargets: Set<string>;
   qualifiedTargets: Set<string>;
@@ -13,6 +20,31 @@ export interface MoveTargetSpec {
 export interface NoteLinkClassification {
   needsRepair: boolean;
   hasAmbiguousBare: boolean;
+}
+
+export interface WikiLinkSpan {
+  target: string;
+  start: number;
+  end: number;
+}
+
+export interface RewriteNoteLinksOptions {
+  hasDuplicateOldBasename: boolean;
+  hasDuplicateNewBasename: boolean;
+  scanIncomplete?: boolean;
+}
+
+export interface RewriteNoteLinksResult {
+  content: string;
+  changed: boolean;
+  rewrittenCount: number;
+  hasAmbiguousSkipped: boolean;
+  hasUnrepaired: boolean;
+}
+
+interface LineSegment {
+  contentStart: number;
+  text: string;
 }
 
 export function isMarkdownFile(fileName: string): boolean {
@@ -32,6 +64,7 @@ export function buildMoveTargetSpec(oldRelPath: string, newRelPath: string): Mov
   const oldBasename = oldIsMd ? oldFilename.slice(0, -3) : oldFilename;
   const newBasename = newIsMd ? newFilename.slice(0, -3) : newFilename;
   const oldRelNoExt = oldIsMd ? oldRelPath.slice(0, -3) : oldRelPath;
+  const newRelNoExt = newIsMd ? newRelPath.slice(0, -3) : newRelPath;
 
   const bareTargets = new Set<string>([oldFilename]);
   if (oldIsMd) {
@@ -55,6 +88,13 @@ export function buildMoveTargetSpec(oldRelPath: string, newRelPath: string): Mov
 
   return {
     oldFilename,
+    newFilename,
+    newBasename,
+    newRelPath,
+    newRelNoExt,
+    oldIsMd,
+    newIsMd,
+    newIsRoot: !newRelPath.includes('/'),
     needle: oldBasename,
     bareTargets,
     qualifiedTargets,
@@ -135,38 +175,67 @@ function findClosingWikiLink(text: string, start: number): number {
   return -1;
 }
 
-function extractTargetFromInner(inner: string): string | null {
+function extractTargetSpanFromInner(inner: string): { target: string; offset: number; length: number } | null {
   // Strip alias at first `|` or Markdown table-escaped `\|`.
-  let targetPart = inner;
+  let targetEnd = inner.length;
   const pipeIndex = inner.indexOf('|');
   if (pipeIndex !== -1) {
     const bsCount = countPrecedingBackslashes(inner, pipeIndex);
-    targetPart = bsCount === 1
-      ? inner.slice(0, pipeIndex - 1)
-      : inner.slice(0, pipeIndex);
+    targetEnd = bsCount === 1 ? pipeIndex - 1 : pipeIndex;
   }
 
   // Strip heading or block-id fragment (#Heading, #^block-id).
-  const hashIndex = targetPart.indexOf('#');
+  const hashIndex = inner.slice(0, targetEnd).indexOf('#');
   if (hashIndex !== -1) {
-    targetPart = targetPart.slice(0, hashIndex);
+    targetEnd = hashIndex;
   }
 
-  const target = targetPart.trim();
-  if (!target || target.includes('\\')) {
+  const rawPart = inner.slice(0, targetEnd);
+  const trimmed = rawPart.trim();
+  if (!trimmed || trimmed.includes('\\')) {
     return null;
   }
-  return target;
+  const leadingWs = rawPart.length - rawPart.trimStart().length;
+  return { target: trimmed, offset: leadingWs, length: trimmed.length };
 }
 
-function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
+function scanSegmentsForWikiLinkSpans(segments: LineSegment[], spans: WikiLinkSpan[]): void {
+  if (segments.length === 0) return;
+
+  let chunk: string;
+  const chunkStarts: number[] = [];
+  if (segments.length === 1) {
+    chunk = segments[0]!.text;
+    chunkStarts.push(0);
+  } else {
+    const parts: string[] = [];
+    let offset = 0;
+    for (let k = 0; k < segments.length; k++) {
+      chunkStarts.push(offset);
+      const seg = segments[k]!;
+      parts.push(seg.text);
+      offset += seg.text.length + 1; // +1 for joining '\n'
+    }
+    chunk = parts.join('\n');
+  }
+
+  if (!chunk.includes('[[')) return;
+
   const len = chunk.length;
   // Only search forward for a closer that exists. A successful search skips
   // the span, so unmatched runs of distinct lengths can't rescan the suffix.
   const lastRun = new Map<number, number>();
   for (const run of chunk.matchAll(/`+/g)) lastRun.set(run[0].length, run.index);
-  let i = 0;
 
+  let segIdx = 0;
+  const toContentOffset = (chunkIndex: number): number => {
+    while (segIdx + 1 < chunkStarts.length && chunkStarts[segIdx + 1]! <= chunkIndex) {
+      segIdx++;
+    }
+    return segments[segIdx]!.contentStart + (chunkIndex - chunkStarts[segIdx]!);
+  };
+
+  let i = 0;
   while (i < len) {
     const ch = chunk.charCodeAt(i);
 
@@ -208,9 +277,14 @@ function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
         continue;
       }
 
-      const target = extractTargetFromInner(chunk.slice(i + 2, close));
-      if (target !== null) {
-        targets.push(target);
+      const extracted = extractTargetSpanFromInner(chunk.slice(i + 2, close));
+      if (extracted !== null) {
+        const start = toContentOffset(i + 2 + extracted.offset);
+        spans.push({
+          target: extracted.target,
+          start,
+          end: start + extracted.length,
+        });
       }
       i = close + 2;
       continue;
@@ -221,13 +295,23 @@ function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
 }
 
 /**
- * Extract all Obsidian wiki-link targets (both `[[...]]` and `![[...]]`) from
- * Markdown content, ignoring fenced code blocks, inline code spans, and
- * escaped literals (`\[[...]]`, `\![[...]]`).
+ * Locate all Obsidian wiki-link target spans (`[[...]]` and `![[...]]`) with
+ * exact UTF-16 offsets in the original Markdown content, ignoring fenced code
+ * blocks, inline code spans, and escaped literals (`\[[...]]`, `\![[...]]`).
  */
-export function extractWikiLinkTargets(content: string): string[] {
-  const targets: string[] = [];
-  const lines = content.split('\n');
+export function scanWikiLinkSpans(content: string): WikiLinkSpan[] {
+  const spans: WikiLinkSpan[] = [];
+  const rawLines: Array<{ start: number; end: number }> = [];
+
+  let pos = 0;
+  while (true) {
+    const nl = content.indexOf('\n', pos);
+    const rawEnd = nl === -1 ? content.length : nl;
+    const end = rawEnd > pos && content.charCodeAt(rawEnd - 1) === 13 /* '\r' */ ? rawEnd - 1 : rawEnd;
+    rawLines.push({ start: pos, end });
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
 
   let quoteDepth = 0;
   let inFence = false;
@@ -235,26 +319,25 @@ export function extractWikiLinkTargets(content: string): string[] {
   let fenceLength = 0;
   let inFrontmatter = false;
 
-  const paragraphLines: string[] = [];
+  const paragraphSegments: LineSegment[] = [];
 
   const flushParagraph = (): void => {
-    if (paragraphLines.length === 0) return;
-    const chunk = paragraphLines.join('\n');
-    paragraphLines.length = 0;
-    if (chunk.includes('[[')) {
-      scanChunkForWikiLinks(chunk, targets);
-    }
+    if (paragraphSegments.length === 0) return;
+    scanSegmentsForWikiLinkSpans(paragraphSegments, spans);
+    paragraphSegments.length = 0;
   };
 
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const rawLine = lines[lineIndex]!;
-    let line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  for (let lineIndex = 0; lineIndex < rawLines.length; lineIndex++) {
+    const { start: lineStart, end: lineEnd } = rawLines[lineIndex]!;
+    let contentStart = lineStart;
+    let line = content.slice(lineStart, lineEnd);
 
     if (lineIndex === 0) {
       const firstLine = line.startsWith('\ufeff') ? line.slice(1) : line;
       if (firstLine === '---') {
-        for (let k = 1; k < lines.length; k++) {
-          const candidate = lines[k]!.endsWith('\r') ? lines[k]!.slice(0, -1) : lines[k]!;
+        for (let k = 1; k < rawLines.length; k++) {
+          const cand = rawLines[k]!;
+          const candidate = content.slice(cand.start, cand.end);
           if (candidate === '---' || candidate === '...') {
             inFrontmatter = true;
             break;
@@ -270,7 +353,7 @@ export function extractWikiLinkTargets(content: string): string[] {
       // Scan each YAML property line independently so a backtick in one field
       // cannot pair with a backtick in another field and hide a wiki link.
       if (line.includes('[[')) {
-        scanChunkForWikiLinks(line, targets);
+        scanSegmentsForWikiLinkSpans([{ contentStart, text: line }], spans);
       }
       continue;
     }
@@ -282,6 +365,7 @@ export function extractWikiLinkTargets(content: string): string[] {
       const marker = /^ {0,3}>[ \t]?/.exec(line);
       if (!marker) break;
       depth++;
+      contentStart += marker[0].length;
       line = line.slice(marker[0].length);
     }
     if (depth !== quoteDepth) {
@@ -289,7 +373,7 @@ export function extractWikiLinkTargets(content: string): string[] {
       inFence = false;
       quoteDepth = depth;
     }
-    if (!inFence && !paragraphLines.length && /^(?: {4}| {0,3}\t)/.test(line)) continue;
+    if (!inFence && paragraphSegments.length === 0 && /^(?: {4}| {0,3}\t)/.test(line)) continue;
 
     const fenceMatch = FENCE_RE.exec(line);
     if (fenceMatch) {
@@ -326,16 +410,25 @@ export function extractWikiLinkTargets(content: string): string[] {
     if (HEADING_RE.test(line)) {
       flushParagraph();
       if (line.includes('[[')) {
-        scanChunkForWikiLinks(line, targets);
+        scanSegmentsForWikiLinkSpans([{ contentStart, text: line }], spans);
       }
       continue;
     }
 
-    paragraphLines.push(line);
+    paragraphSegments.push({ contentStart, text: line });
   }
 
   flushParagraph();
-  return targets;
+  return spans;
+}
+
+/**
+ * Extract all Obsidian wiki-link targets (both `[[...]]` and `![[...]]`) from
+ * Markdown content, ignoring fenced code blocks, inline code spans, and
+ * escaped literals (`\[[...]]`, `\![[...]]`).
+ */
+export function extractWikiLinkTargets(content: string): string[] {
+  return scanWikiLinkSpans(content).map((span) => span.target);
 }
 
 export function classifyNoteLinks(
@@ -370,4 +463,100 @@ export function classifyNoteLinks(
   }
 
   return { needsRepair, hasAmbiguousBare };
+}
+
+/**
+ * Rewrite only unambiguous wiki-link targets referencing a moved note while
+ * preserving every byte outside replaced targets (aliases, headings, embeds,
+ * escaped table pipes, line endings, whitespace, code blocks, and escapes).
+ */
+export function rewriteNoteLinks(
+  content: string,
+  spec: MoveTargetSpec,
+  options: RewriteNoteLinksOptions
+): RewriteNoteLinksResult {
+  if (!content.includes('[[') || !content.includes(spec.needle)) {
+    return {
+      content,
+      changed: false,
+      rewrittenCount: 0,
+      hasAmbiguousSkipped: false,
+      hasUnrepaired: false,
+    };
+  }
+
+  const { hasDuplicateOldBasename, hasDuplicateNewBasename, scanIncomplete = false } = options;
+  const spans = scanWikiLinkSpans(content);
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  let hasAmbiguousSkipped = false;
+  let hasUnrepaired = false;
+
+  for (const span of spans) {
+    const { target } = span;
+    if (target.includes('/')) {
+      if (!spec.qualifiedTargets.has(target)) {
+        continue;
+      }
+      // A root-level destination cannot be path-qualified; if another note
+      // shares the destination filename (or an incomplete scan cannot rule
+      // one out), leave the link untouched rather than writing an ambiguous
+      // bare link.
+      if (spec.newIsRoot && (hasDuplicateNewBasename || scanIncomplete)) {
+        hasAmbiguousSkipped = true;
+        hasUnrepaired = true;
+        continue;
+      }
+      const keepExt = !spec.newIsMd || (spec.oldIsMd && target.toLowerCase().endsWith('.md'));
+      const replacement = spec.newIsRoot
+        ? (keepExt ? spec.newFilename : spec.newBasename)
+        : (keepExt ? spec.newRelPath : spec.newRelNoExt);
+      if (replacement !== target) {
+        edits.push({ start: span.start, end: span.end, replacement });
+      }
+    } else if (!spec.bareUnchanged && spec.bareTargets.has(target)) {
+      if (hasDuplicateOldBasename || scanIncomplete) {
+        hasAmbiguousSkipped = true;
+        continue;
+      }
+      if (spec.newIsRoot && hasDuplicateNewBasename) {
+        hasAmbiguousSkipped = true;
+        hasUnrepaired = true;
+        continue;
+      }
+      const keepExt = !spec.newIsMd || (spec.oldIsMd && target.toLowerCase().endsWith('.md'));
+      const mustQualify = hasDuplicateNewBasename && !spec.newIsRoot;
+      const replacement = mustQualify
+        ? (keepExt ? spec.newRelPath : spec.newRelNoExt)
+        : (keepExt ? spec.newFilename : spec.newBasename);
+      if (replacement !== target) {
+        edits.push({ start: span.start, end: span.end, replacement });
+      }
+    }
+  }
+
+  if (edits.length === 0) {
+    return {
+      content,
+      changed: false,
+      rewrittenCount: 0,
+      hasAmbiguousSkipped,
+      hasUnrepaired,
+    };
+  }
+
+  const out: string[] = [];
+  let cursor = 0;
+  for (const edit of edits) {
+    out.push(content.slice(cursor, edit.start), edit.replacement);
+    cursor = edit.end;
+  }
+  out.push(content.slice(cursor));
+
+  return {
+    content: out.join(''),
+    changed: true,
+    rewrittenCount: edits.length,
+    hasAmbiguousSkipped,
+    hasUnrepaired,
+  };
 }

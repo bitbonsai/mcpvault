@@ -647,7 +647,10 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
   try {
     const { tools } = await client.listTools();
     const moveTool = tools.find((t) => t.name === "move_note");
-    expect(moveTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
+    expect(moveTool?.inputSchema.properties).toHaveProperty("updateLinks");
+    expect((moveTool?.inputSchema.properties as any).updateLinks.default).toBe(false);
+    const moveFileTool = tools.find((t) => t.name === "move_file");
+    expect(moveFileTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
 
     const moveRes = await client.callTool({
       name: "move_note",
@@ -697,6 +700,46 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
     const moveFilePayload = JSON.parse((moveFileRes.content as any)[0].text);
     expect(moveFilePayload.linkedFrom).toBeUndefined();
     expect(moveFilePayload.ambiguousLinksSkipped).toBeUndefined();
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("move_note supports opt-in updateLinks: true via MCP while honoring exclusions (#325)", async () => {
+  await mkdir(join(testVaultPath, "a"), { recursive: true });
+  await mkdir(join(testVaultPath, "b"), { recursive: true });
+  await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+  await writeFile(join(testVaultPath, "a/Wisp.md"), "# Wisp\n");
+  await writeFile(join(testVaultPath, "b/Wisp.md"), "# Other Wisp\n");
+  await writeFile(join(testVaultPath, "b/Halo.md"), "# Other Halo\n");
+  await writeFile(
+    join(testVaultPath, "Index.md"),
+    "| ![[a/Wisp#Sky\\|glow]] | [[Wisp|fog]] | `![[a/Wisp#Sky\\|glow]]` |\r\n"
+  );
+  await writeFile(join(testVaultPath, "Archive/ignored.md"), "See [[a/Wisp]]\n");
+
+  const { server, client } = await connectClient({ excludePaths: ["Archive"] });
+  try {
+    const res = await client.callTool({
+      name: "move_note",
+      arguments: {
+        oldPath: "a/Wisp.md",
+        newPath: "c/Halo.md",
+        updateLinks: true,
+      },
+    });
+    expect(res.isError).toBeFalsy();
+    const payload = JSON.parse((res.content as any)[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.linksUpdated).toEqual(["Index.md"]);
+    expect(payload.linkedFrom).toEqual([]);
+    expect(payload.ambiguousLinksSkipped).toEqual(["Index.md"]);
+
+    expect(await readFile(join(testVaultPath, "Index.md"), "utf8")).toBe(
+      "| ![[c/Halo#Sky\\|glow]] | [[Wisp|fog]] | `![[a/Wisp#Sky\\|glow]]` |\r\n"
+    );
+    expect(await readFile(join(testVaultPath, "Archive/ignored.md"), "utf8")).toBe("See [[a/Wisp]]\n");
   } finally {
     await client.close();
     await server.close();

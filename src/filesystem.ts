@@ -1,13 +1,13 @@
 import { join, resolve, relative, dirname, extname, isAbsolute, posix, sep } from 'path';
 import { homedir } from 'os';
-import { readdir, stat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
+import { readdir, stat, lstat, readFile, writeFile, open, unlink, mkdir, access, rename, copyFile, link, chmod } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, realpathSync } from 'node:fs';
 import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
-import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile } from './wikilink/backlinks.js';
+import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile, rewriteNoteLinks } from './wikilink/backlinks.js';
 import type { ParsedNote, DirectoryListing, NoteWriteParams, DeleteNoteParams, DeleteResult, MoveNoteParams, MoveFileParams, MoveResult, BatchReadParams, BatchReadResult, UpdateFrontmatterParams, NoteInfo, NoteInfoError, TagManagementParams, TagManagementResult, PatchNoteParams, PatchNoteResult, VaultStats, NoteHeading, ReadNoteLinesParams } from './types.js';
 
 /**
@@ -269,7 +269,7 @@ export class FileSystemService {
     }
   }
 
-  private async atomicWrite(fullPath: string, content: string): Promise<void> {
+  private async atomicWrite(fullPath: string, content: string, mustExist = false): Promise<void> {
     let mode: number | undefined;
     try {
       const target = await stat(fullPath);
@@ -279,7 +279,7 @@ export class FileSystemService {
       mode = target.mode & 0o777;
       await access(fullPath, constants.W_OK);
     } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+      if (mustExist || !(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
     }
     await mkdir(dirname(fullPath), { recursive: true });
 
@@ -758,7 +758,7 @@ export class FileSystemService {
   }
 
   async moveNote(params: MoveNoteParams, excludePaths?: string[]): Promise<MoveResult> {
-    const { overwrite = false } = params;
+    const { overwrite = false, updateLinks = false } = params;
     const oldPath = this.normalizePath(params.oldPath);
     const newPath = this.normalizePath(params.newPath);
 
@@ -890,20 +890,25 @@ export class FileSystemService {
 
       let scan: {
         linkedFrom: string[];
+        linksUpdated?: string[];
         ambiguousLinksSkipped: string[];
+        linkUpdateErrors?: Array<{ path: string; error: string }>;
         incomplete: boolean;
+        dirScanIncomplete: boolean;
         unreadableDirs: number;
         unreadableFiles: number;
         oldFilename: string;
       };
       try {
-        scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths);
+        scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths, updateLinks);
       } catch {
         const oldFilename = canonicalOldPath.slice(canonicalOldPath.lastIndexOf('/') + 1);
         scan = {
           linkedFrom: [],
+          ...(updateLinks && { linksUpdated: [] }),
           ambiguousLinksSkipped: [],
           incomplete: true,
+          dirScanIncomplete: true,
           unreadableDirs: 0,
           unreadableFiles: 0,
           oldFilename,
@@ -911,15 +916,36 @@ export class FileSystemService {
       }
 
       const notes: string[] = [];
-      if (scan.linkedFrom.length > 0) {
-        const n = scan.linkedFrom.length;
-        notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
-      }
-      if (scan.ambiguousLinksSkipped.length > 0) {
-        const n = scan.ambiguousLinksSkipped.length;
-        notes.push(
-          `skipped ambiguous bare links in ${n} ${n === 1 ? 'note' : 'notes'} (ambiguousLinksSkipped) because another note is still named ${scan.oldFilename}`
-        );
+      if (updateLinks) {
+        const updatedCount = scan.linksUpdated?.length ?? 0;
+        if (updatedCount > 0) {
+          notes.push(`updated wikilinks in ${updatedCount} ${updatedCount === 1 ? 'note' : 'notes'} (linksUpdated)`);
+        }
+        if (scan.linkUpdateErrors && scan.linkUpdateErrors.length > 0) {
+          const n = scan.linkUpdateErrors.length;
+          notes.push(
+            `failed to update wikilinks in ${n} ${n === 1 ? 'note' : 'notes'} (linkUpdateErrors); the note move itself succeeded — do not retry move_note`
+          );
+        }
+        if (scan.linkedFrom.length > 0 && !(scan.linkUpdateErrors && scan.linkUpdateErrors.length === scan.linkedFrom.length)) {
+          const n = scan.linkedFrom.length;
+          notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
+        }
+        if (scan.ambiguousLinksSkipped.length > 0) {
+          const n = scan.ambiguousLinksSkipped.length;
+          notes.push(`skipped ambiguous links in ${n} ${n === 1 ? 'note' : 'notes'} (ambiguousLinksSkipped)`);
+        }
+      } else {
+        if (scan.linkedFrom.length > 0) {
+          const n = scan.linkedFrom.length;
+          notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
+        }
+        if (scan.ambiguousLinksSkipped.length > 0) {
+          const n = scan.ambiguousLinksSkipped.length;
+          notes.push(
+            `skipped ambiguous bare links in ${n} ${n === 1 ? 'note' : 'notes'} (ambiguousLinksSkipped) because another note is still named ${scan.oldFilename}`
+          );
+        }
       }
       if (scan.incomplete) {
         const skipped: string[] = [];
@@ -930,7 +956,8 @@ export class FileSystemService {
           skipped.push(`${scan.unreadableFiles} unreadable ${scan.unreadableFiles === 1 ? 'file' : 'files'}`);
         }
         const detail = skipped.length > 0 ? ` (${skipped.join(', ')} skipped)` : '';
-        notes.push(`backlink scan was incomplete${detail}; results may be partial`);
+        const bareNote = updateLinks && scan.dirScanIncomplete ? '; bare links were not rewritten' : '';
+        notes.push(`backlink scan was incomplete${detail}${bareNote}; results may be partial`);
       }
 
       const baseMessage = `Successfully moved note from ${oldPath} to ${newPath}`;
@@ -944,7 +971,9 @@ export class FileSystemService {
         newPath,
         message: `${baseMessage}${suffix}`,
         linkedFrom: scan.linkedFrom,
+        ...(updateLinks && { linksUpdated: scan.linksUpdated ?? [] }),
         ...(scan.ambiguousLinksSkipped.length > 0 && { ambiguousLinksSkipped: scan.ambiguousLinksSkipped }),
+        ...(scan.linkUpdateErrors && scan.linkUpdateErrors.length > 0 && { linkUpdateErrors: scan.linkUpdateErrors }),
         ...(scan.incomplete && { backlinkScanIncomplete: true }),
       };
 
@@ -961,11 +990,15 @@ export class FileSystemService {
   private async findBacklinksForMove(
     oldRelPath: string,
     newRelPath: string,
-    excludePaths?: string[]
+    excludePaths?: string[],
+    updateLinks = false
   ): Promise<{
     linkedFrom: string[];
+    linksUpdated?: string[];
     ambiguousLinksSkipped: string[];
+    linkUpdateErrors?: Array<{ path: string; error: string }>;
     incomplete: boolean;
+    dirScanIncomplete: boolean;
     unreadableDirs: number;
     unreadableFiles: number;
     oldFilename: string;
@@ -974,8 +1007,10 @@ export class FileSystemService {
     if (spec.qualifiedTargets.size === 0 && spec.bareUnchanged) {
       return {
         linkedFrom: [],
+        ...(updateLinks && { linksUpdated: [] }),
         ambiguousLinksSkipped: [],
         incomplete: false,
+        dirScanIncomplete: false,
         unreadableDirs: 0,
         unreadableFiles: 0,
         oldFilename: spec.oldFilename,
@@ -985,6 +1020,7 @@ export class FileSystemService {
     const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
     const markdownFiles: string[] = [];
     let hasDuplicateOldBasename = false;
+    let hasDuplicateNewBasename = false;
     let unreadableDirs = 0;
     let unreadableFiles = 0;
 
@@ -1021,6 +1057,9 @@ export class FileSystemService {
           if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
             hasDuplicateOldBasename = true;
           }
+          if (entry.name === spec.newFilename && entryRelativePath !== newRelPath) {
+            hasDuplicateNewBasename = true;
+          }
           if (isMarkdownFile(entry.name)) {
             markdownFiles.push(entryRelativePath);
           }
@@ -1034,8 +1073,66 @@ export class FileSystemService {
 
     await scanDirectory(this.vaultPath);
 
-    const linkedFrom: string[] = [];
-    const ambiguousLinksSkipped: string[] = [];
+    const dirScanIncomplete = unreadableDirs > 0;
+
+    if (!updateLinks) {
+      const linkedFrom: string[] = [];
+      const ambiguousLinksSkipped: string[] = [];
+      const BATCH_SIZE = 32;
+
+      for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
+        const batch = markdownFiles.slice(i, i + BATCH_SIZE);
+        const contents = await Promise.all(
+          batch.map(async (file) => {
+            try {
+              // An absolute path preserves a leading space in the first component.
+              const fullPath = join(this.vaultPath, file);
+              if (this.resolvePath(fullPath) === fullPath) return await readFile(fullPath, 'utf-8');
+            } catch {
+              // A failed scan must not turn a completed move into a failed move.
+            }
+            unreadableFiles++;
+            return null;
+          })
+        );
+
+        for (let j = 0; j < batch.length; j++) {
+          const content = contents[j];
+          if (content === null || content === undefined) continue;
+
+          const { needsRepair, hasAmbiguousBare } = classifyNoteLinks(
+            content,
+            spec,
+            hasDuplicateOldBasename
+          );
+          if (needsRepair) linkedFrom.push(batch[j]!);
+          if (hasAmbiguousBare) ambiguousLinksSkipped.push(batch[j]!);
+        }
+      }
+
+      return {
+        linkedFrom: linkedFrom.sort(),
+        ambiguousLinksSkipped: ambiguousLinksSkipped.sort(),
+        incomplete: unreadableDirs > 0 || unreadableFiles > 0,
+        dirScanIncomplete,
+        unreadableDirs,
+        unreadableFiles,
+        oldFilename: spec.oldFilename,
+      };
+    }
+
+    // Opt-in rewrite mode: first scan for candidates, then re-read and rewrite
+    // each candidate under the same canonical-path lock used by note writers.
+    const candidateFiles: Array<{ file: string; hadAmbiguous: boolean }> = [];
+    const linkedFromSet = new Set<string>();
+    const ambiguousSet = new Set<string>();
+    const linksUpdated: string[] = [];
+    const linkUpdateErrors: Array<{ path: string; error: string }> = [];
+    const rewriteOptions = {
+      hasDuplicateOldBasename,
+      hasDuplicateNewBasename,
+      scanIncomplete: dirScanIncomplete,
+    };
     const BATCH_SIZE = 32;
 
     for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
@@ -1043,7 +1140,6 @@ export class FileSystemService {
       const contents = await Promise.all(
         batch.map(async (file) => {
           try {
-            // An absolute path preserves a leading space in the first component.
             const fullPath = join(this.vaultPath, file);
             if (this.resolvePath(fullPath) === fullPath) return await readFile(fullPath, 'utf-8');
           } catch {
@@ -1055,23 +1151,110 @@ export class FileSystemService {
       );
 
       for (let j = 0; j < batch.length; j++) {
+        const file = batch[j]!;
         const content = contents[j];
         if (content === null || content === undefined) continue;
 
-        const { needsRepair, hasAmbiguousBare } = classifyNoteLinks(
-          content,
-          spec,
-          hasDuplicateOldBasename
-        );
-        if (needsRepair) linkedFrom.push(batch[j]!);
-        if (hasAmbiguousBare) ambiguousLinksSkipped.push(batch[j]!);
+        const preview = rewriteNoteLinks(content, spec, rewriteOptions);
+        if (preview.changed) {
+          candidateFiles.push({ file, hadAmbiguous: preview.hasAmbiguousSkipped });
+        } else {
+          if (preview.hasAmbiguousSkipped) ambiguousSet.add(file);
+          if (preview.hasUnrepaired) linkedFromSet.add(file);
+        }
+      }
+    }
+
+    for (const { file, hadAmbiguous } of candidateFiles) {
+      if (
+        isExcludedSubtree(file, normalizedExcludes) ||
+        !this.pathFilter.isAllowed(file) ||
+        !this.pathFilter.isAllowedNote(file)
+      ) {
+        continue;
+      }
+
+      const literalFullPath = join(this.vaultPath, file);
+      try {
+        // An absolute path inside the vault preserves any leading space in the
+        // first path component while resolving to the exact canonical lock key.
+        const outcome = await this.withPathLock(literalFullPath, async (canonicalPath) => {
+          let linkInfo;
+          try {
+            linkInfo = await lstat(literalFullPath);
+          } catch (err) {
+            if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+              return { status: 'deleted' as const };
+            }
+            throw err;
+          }
+          if (linkInfo.isSymbolicLink() || !linkInfo.isFile() || canonicalPath !== literalFullPath) {
+            throw new Error(`Refusing to rewrite non-regular or symlinked note: ${file}`);
+          }
+
+          let currentContent: string;
+          try {
+            currentContent = await readFile(canonicalPath, 'utf-8');
+          } catch (err) {
+            if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+              return { status: 'deleted' as const };
+            }
+            throw err;
+          }
+
+          const rewritten = rewriteNoteLinks(currentContent, spec, rewriteOptions);
+          if (rewritten.changed) {
+            try {
+              await this.atomicWrite(canonicalPath, rewritten.content, true);
+            } catch (err) {
+              if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+                return { status: 'deleted' as const };
+              }
+              throw err;
+            }
+            return {
+              status: 'updated' as const,
+              hasAmbiguousSkipped: rewritten.hasAmbiguousSkipped,
+              hasUnrepaired: rewritten.hasUnrepaired,
+            };
+          }
+
+          return {
+            status: 'unchanged' as const,
+            hasAmbiguousSkipped: rewritten.hasAmbiguousSkipped,
+            hasUnrepaired: rewritten.hasUnrepaired,
+          };
+        });
+
+        if (outcome.status === 'deleted') {
+          continue;
+        }
+        if (outcome.status === 'updated') {
+          linksUpdated.push(file);
+        }
+        if (outcome.hasAmbiguousSkipped) {
+          ambiguousSet.add(file);
+        }
+        if (outcome.hasUnrepaired) {
+          linkedFromSet.add(file);
+        }
+      } catch (error) {
+        const mapped = classifyWriteError(error, file);
+        linkUpdateErrors.push({ path: file, error: mapped.message });
+        linkedFromSet.add(file);
+        if (hadAmbiguous) ambiguousSet.add(file);
       }
     }
 
     return {
-      linkedFrom: linkedFrom.sort(),
-      ambiguousLinksSkipped: ambiguousLinksSkipped.sort(),
+      linkedFrom: [...linkedFromSet].sort(),
+      linksUpdated: linksUpdated.sort(),
+      ambiguousLinksSkipped: [...ambiguousSet].sort(),
+      ...(linkUpdateErrors.length > 0 && {
+        linkUpdateErrors: linkUpdateErrors.sort((a, b) => a.path.localeCompare(b.path)),
+      }),
       incomplete: unreadableDirs > 0 || unreadableFiles > 0,
+      dirScanIncomplete,
       unreadableDirs,
       unreadableFiles,
       oldFilename: spec.oldFilename,

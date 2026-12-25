@@ -73,6 +73,7 @@ export interface MoveNoteParams {
     oldPath: string;
     newPath: string;
     overwrite?: boolean;
+    updateLinks?: boolean;
 }
 export interface MoveFileParams {
     oldPath: string;
@@ -87,7 +88,12 @@ export interface MoveResult {
     newPath: string;
     message: string;
     linkedFrom?: string[];
+    linksUpdated?: string[];
     ambiguousLinksSkipped?: string[];
+    linkUpdateErrors?: Array<{
+        path: string;
+        error: string;
+    }>;
     backlinkScanIncomplete?: boolean;
 }
 export interface BatchReadParams {

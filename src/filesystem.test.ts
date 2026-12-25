@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach, describe, vi } from "vitest";
 import { FileSystemService, classifyWriteError, isInsideVault } from "./filesystem.js";
 import { PathFilter } from "./pathfilter.js";
-import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink } from "fs/promises";
+import { writeFile, readFile, readdir, mkdir, mkdtemp, rm, symlink, chmod } from "fs/promises";
 import { join, relative, win32, posix } from "path";
 import { tmpdir, homedir } from "os";
 import { existsSync, realpathSync } from "fs";
@@ -3036,4 +3036,215 @@ describe("moveNote backlink report (#274)", () => {
     expect(movedFile.linkedFrom).toBeUndefined();
     expect(movedFile.ambiguousLinksSkipped).toBeUndefined();
   });
+});
+
+describe("moveNote opt-in wikilink rewriting (#325)", () => {
+  const isRootUser = typeof process.getuid === "function" && process.getuid() === 0;
+
+  test("mixed CRLF fixture: default leaves bytes identical; updateLinks rewrites only unambiguous links and qualifies on destination collision", async () => {
+    await mkdir(join(testVaultPath, "a"), { recursive: true });
+    await mkdir(join(testVaultPath, "b"), { recursive: true });
+    await writeFile(join(testVaultPath, "a/Wisp.md"), "# Wisp\n");
+    await writeFile(join(testVaultPath, "b/Wisp.md"), "# Other Wisp\n");
+    await writeFile(join(testVaultPath, "b/Halo.md"), "# Other Halo\n");
+
+    const indexOriginal = [
+      "| Kind | Value |",
+      "| --- | --- |",
+      "| live | ![[a/Wisp#Sky\\|glow]] |",
+      "| bare | [[Wisp|fog]] |",
+      "| esc  | \\![[a/Wisp#Sky\\|glow]] |",
+      "| code | `![[a/Wisp#Sky\\|glow]]` |",
+      "unchanged   ",
+      "",
+    ].join("\r\n");
+    const indexPath = join(testVaultPath, "Index.md");
+    await writeFile(indexPath, indexOriginal);
+
+    // Default mode: byte-identical referrer.
+    const defaultRes = await fileSystem.moveNote({ oldPath: "a/Wisp.md", newPath: "c/Halo.md" });
+    expect(defaultRes.success).toBe(true);
+    expect(defaultRes.linksUpdated).toBeUndefined();
+    expect(Buffer.compare(await readFile(indexPath), Buffer.from(indexOriginal, "utf8"))).toBe(0);
+
+    // Move back and test updateLinks: true with both b/Wisp.md and b/Halo.md present.
+    await fileSystem.moveNote({ oldPath: "c/Halo.md", newPath: "a/Wisp.md" });
+    const updateRes = await fileSystem.moveNote({
+      oldPath: "a/Wisp.md",
+      newPath: "c/Halo.md",
+      updateLinks: true,
+    });
+    expect(updateRes.success).toBe(true);
+    expect(updateRes.linksUpdated).toEqual(["Index.md"]);
+    expect(updateRes.linkedFrom).toEqual([]);
+    expect(updateRes.ambiguousLinksSkipped).toEqual(["Index.md"]);
+    const expectedWithBothDups = indexOriginal.replace(
+      "| live | ![[a/Wisp#Sky\\|glow]] |",
+      "| live | ![[c/Halo#Sky\\|glow]] |"
+    );
+    expect(Buffer.compare(await readFile(indexPath), Buffer.from(expectedWithBothDups, "utf8"))).toBe(0);
+
+    // Remove b/Wisp.md and rerun: bare [[Wisp|fog]] is now unambiguous and rewrites to [[c/Halo|fog]] due to b/Halo.md.
+    await rm(join(testVaultPath, "b/Wisp.md"));
+    await fileSystem.moveNote({ oldPath: "c/Halo.md", newPath: "a/Wisp.md" });
+    await writeFile(indexPath, indexOriginal);
+    const positiveRes = await fileSystem.moveNote({
+      oldPath: "a/Wisp.md",
+      newPath: "c/Halo.md",
+      updateLinks: true,
+    });
+    expect(positiveRes.success).toBe(true);
+    expect(positiveRes.linksUpdated).toEqual(["Index.md"]);
+    expect(positiveRes.linkedFrom).toEqual([]);
+    expect(positiveRes.ambiguousLinksSkipped).toBeUndefined();
+    const expectedPositive = indexOriginal
+      .replace("| live | ![[a/Wisp#Sky\\|glow]] |", "| live | ![[c/Halo#Sky\\|glow]] |")
+      .replace("| bare | [[Wisp|fog]] |", "| bare | [[c/Halo|fog]] |");
+    expect(Buffer.compare(await readFile(indexPath), Buffer.from(expectedPositive, "utf8"))).toBe(0);
+  });
+
+  test("handles overwrite, root-level collision, exclusions, and symlinks safely", async () => {
+    await mkdir(join(testVaultPath, "a"), { recursive: true });
+    await mkdir(join(testVaultPath, "c"), { recursive: true });
+    await mkdir(join(testVaultPath, "Archive"), { recursive: true });
+    await mkdir(join(testVaultPath, ".obsidian"), { recursive: true });
+
+    await writeFile(join(testVaultPath, "a/Old.md"), "# New Content\n");
+    await writeFile(join(testVaultPath, "c/Dest.md"), "# Replaced\n");
+    await writeFile(join(testVaultPath, "visible.md"), "See [[Old]] and [[a/Old]] and [[c/Dest]].\n");
+    await writeFile(join(testVaultPath, "Archive/excluded.md"), "See [[Old]].\n");
+    await writeFile(join(testVaultPath, ".obsidian/internal.md"), "See [[Old]].\n");
+    await symlink(join(testVaultPath, "visible.md"), join(testVaultPath, "alias-ref.md"));
+
+    // Overwriting c/Dest.md does not create a destination duplicate collision.
+    const overwriteRes = await fileSystem.moveNote(
+      { oldPath: "a/Old.md", newPath: "c/Dest.md", overwrite: true, updateLinks: true },
+      ["Archive"]
+    );
+    expect(overwriteRes.success).toBe(true);
+    expect(overwriteRes.linksUpdated).toEqual(["visible.md"]);
+    expect(overwriteRes.linkedFrom).toEqual([]);
+    expect(overwriteRes.ambiguousLinksSkipped).toBeUndefined();
+    expect(await readFile(join(testVaultPath, "visible.md"), "utf8")).toBe(
+      "See [[Dest]] and [[c/Dest]] and [[c/Dest]].\n"
+    );
+    expect(await readFile(join(testVaultPath, "Archive/excluded.md"), "utf8")).toBe("See [[Old]].\n");
+    expect(await readFile(join(testVaultPath, ".obsidian/internal.md"), "utf8")).toBe("See [[Old]].\n");
+
+    // Moving to root when another folder already has the same basename skips rewriting safely.
+    await mkdir(join(testVaultPath, "other"), { recursive: true });
+    await writeFile(join(testVaultPath, "other/RootTarget.md"), "# Other\n");
+    await writeFile(join(testVaultPath, "ref-root.md"), "See [[c/Dest]] and [[Dest]].\n");
+    const rootColliding = await fileSystem.moveNote({
+      oldPath: "c/Dest.md",
+      newPath: "RootTarget.md",
+      updateLinks: true,
+    });
+    expect(rootColliding.success).toBe(true);
+    expect(rootColliding.linksUpdated).toEqual([]);
+    expect(rootColliding.linkedFrom).toEqual(["ref-root.md", "visible.md"]);
+    expect(rootColliding.ambiguousLinksSkipped).toEqual(["ref-root.md", "visible.md"]);
+    expect(await readFile(join(testVaultPath, "ref-root.md"), "utf8")).toBe("See [[c/Dest]] and [[Dest]].\n");
+  });
+
+  test("serializes link rewrites with concurrent writeNote edits under the same canonical-path lock", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "# Old\n");
+    await writeFile(join(testVaultPath, "shared.md"), "Link [[Old]].\n");
+
+    const [moveRes] = await Promise.all([
+      fileSystem.moveNote({ oldPath: "Old.md", newPath: "New.md", updateLinks: true }),
+      fileSystem.writeNote({ path: "shared.md", content: "Appended concurrently.\n", mode: "append" }),
+    ]);
+
+    expect(moveRes.success).toBe(true);
+    const finalContent = await readFile(join(testVaultPath, "shared.md"), "utf8");
+    expect(finalContent).toContain("[[New]]");
+    expect(finalContent).toContain("Appended concurrently.");
+  });
+
+  test("does not recreate a referrer deleted concurrently before its rewrite acquires the lock", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "# Old\n");
+    await writeFile(join(testVaultPath, "ephemeral.md"), "See [[Old]].\n");
+    await writeFile(join(testVaultPath, "keeper.md"), "Keep [[Old]].\n");
+
+    // Hold the canonical lock on ephemeral.md while moveNote scans, then delete it before releasing.
+    const releaseLock = (fileSystem as any).withPathLock("ephemeral.md", async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      await rm(join(testVaultPath, "ephemeral.md"));
+    });
+
+    const moveRes = await fileSystem.moveNote({ oldPath: "Old.md", newPath: "New.md", updateLinks: true });
+    await releaseLock;
+
+    expect(moveRes.success).toBe(true);
+    expect(moveRes.linksUpdated).toEqual(["keeper.md"]);
+    expect(moveRes.linkUpdateErrors).toBeUndefined();
+    expect(await readFile(join(testVaultPath, "keeper.md"), "utf8")).toBe("Keep [[New]].\n");
+    await expect(readFile(join(testVaultPath, "ephemeral.md"), "utf8")).rejects.toThrow();
+  });
+
+  test("distinguishes successful move from partial link-update failure without suggesting retry of move_note", async () => {
+    await writeFile(join(testVaultPath, "Old.md"), "# Old\n");
+    await writeFile(join(testVaultPath, "good.md"), "Good [[Old]].\n");
+    await writeFile(join(testVaultPath, "swapped.md"), "Swapped [[Old]].\n");
+    await writeFile(join(testVaultPath, "other.md"), "Other content.\n");
+
+    // Hold lock on swapped.md while moveNote scans, then replace it with a symlink so rewrite refuses it.
+    const releaseLock = (fileSystem as any).withPathLock("swapped.md", async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      await rm(join(testVaultPath, "swapped.md"));
+      await symlink(join(testVaultPath, "other.md"), join(testVaultPath, "swapped.md"));
+    });
+
+    const moveRes = await fileSystem.moveNote({ oldPath: "Old.md", newPath: "New.md", updateLinks: true });
+    await releaseLock;
+
+    expect(moveRes.success).toBe(true);
+    expect(moveRes.linksUpdated).toEqual(["good.md"]);
+    expect(moveRes.linkedFrom).toEqual(["swapped.md"]);
+    expect(moveRes.linkUpdateErrors).toHaveLength(1);
+    expect(moveRes.linkUpdateErrors![0]!.path).toBe("swapped.md");
+    expect(moveRes.message).toContain("do not retry move_note");
+    expect(await readFile(join(testVaultPath, "good.md"), "utf8")).toBe("Good [[New]].\n");
+    expect(await readFile(join(testVaultPath, "other.md"), "utf8")).toBe("Other content.\n");
+  });
+
+  test.skipIf(process.platform === "win32" || isRootUser)(
+    "distinguishes successful move from partial link-update failures and handles partial scans safely",
+    async () => {
+      await mkdir(join(testVaultPath, "src"), { recursive: true });
+      await mkdir(join(testVaultPath, "locked-dir"), { recursive: true });
+      await writeFile(join(testVaultPath, "src/Old.md"), "# Old\n");
+      await writeFile(join(testVaultPath, "ok.md"), "Qual [[src/Old]] and bare [[Old]].\n");
+      await writeFile(join(testVaultPath, "readonly.md"), "Qual [[src/Old]].\n");
+      await chmod(join(testVaultPath, "readonly.md"), 0o444);
+      await chmod(join(testVaultPath, "locked-dir"), 0o000);
+
+      try {
+        const res = await fileSystem.moveNote({
+          oldPath: "src/Old.md",
+          newPath: "dst/New.md",
+          updateLinks: true,
+        });
+
+        expect(res.success).toBe(true);
+        expect(res.linksUpdated).toEqual(["ok.md"]);
+        expect(res.linkedFrom).toEqual(["readonly.md"]);
+        expect(res.ambiguousLinksSkipped).toEqual(["ok.md"]);
+        expect(res.backlinkScanIncomplete).toBe(true);
+        expect(res.linkUpdateErrors).toHaveLength(1);
+        expect(res.linkUpdateErrors![0]!.path).toBe("readonly.md");
+        expect(res.message).toContain("do not retry move_note");
+
+        // Partial scan rewrote qualified link but left bare link untouched.
+        expect(await readFile(join(testVaultPath, "ok.md"), "utf8")).toBe(
+          "Qual [[dst/New]] and bare [[Old]].\n"
+        );
+        expect(await readFile(join(testVaultPath, "readonly.md"), "utf8")).toBe("Qual [[src/Old]].\n");
+      } finally {
+        await chmod(join(testVaultPath, "readonly.md"), 0o644);
+        await chmod(join(testVaultPath, "locked-dir"), 0o755);
+      }
+    }
+  );
 });
