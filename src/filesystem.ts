@@ -96,8 +96,8 @@ function extractFrontmatterTags(frontmatter: Record<string, any> | undefined): s
   if (Array.isArray(raw)) {
     return raw.filter((t): t is string => typeof t === 'string' && t.trim() !== '').map(t => t.trim());
   }
-  if (typeof raw === 'string' && raw.trim() !== '') {
-    return [raw.trim()];
+  if (typeof raw === 'string') { // "tags: a, b" is two tags: a tag has no spaces or commas
+    return raw.split(/[\s,]+/).filter(Boolean);
   }
   return [];
 }
