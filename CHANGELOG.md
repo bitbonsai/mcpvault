@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mcpvault-http` serves a vault over Streamable HTTP with an API key. It supports `--read-only`, `--exclude` and `--disable-tools`, and keeps no sessions ([#49](https://github.com/bitbonsai/mcpvault/issues/49)).
+
 ## [0.20.0] - 2026-12-22
 
 ### Added

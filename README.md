@@ -192,6 +192,38 @@ npm start /path/to/your/obsidian/vault
 npm start ./Vault
 ```
 
+### How to serve a vault over HTTP
+
+Use `mcpvault-http` when your MCP client can't start a local process, for example a web client or a client on another machine. It serves Streamable HTTP at `/mcp`.
+
+1. Build the server from a source checkout:
+
+   ```bash
+   npm ci && npm run build
+   ```
+
+2. Start it with an API key:
+
+   ```bash
+   MCPVAULT_API_KEY=your-secret node dist/server-http.js /path/to/your/vault --read-only
+   ```
+
+   Leave out `--read-only` if clients need to edit notes. `--exclude` and `--disable-tools` work as they do for the stdio server.
+
+3. Point the client at `http://localhost:3000/mcp` and send the key in the `X-API-Key` header.
+
+4. To accept connections from other machines or from outside a container, set `MCPVAULT_HOST=0.0.0.0`. Put a TLS reverse proxy in front, because the server speaks plain HTTP and the key would otherwise cross the network unencrypted.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MCPVAULT_API_KEY` | none | Key that clients send in `X-API-Key`. Required unless `MCPVAULT_API_KEY_FILE` is set. |
+| `MCPVAULT_API_KEY_FILE` | none | File containing the key, for Docker or Kubernetes secrets. Set only one of the two. |
+| `MCPVAULT_HOST` | `127.0.0.1` | Address to listen on. |
+| `MCPVAULT_PORT` | `3000` | Port to listen on. |
+| `MCPVAULT_VAULT_PATH` | current directory | Vault path when none is passed as an argument. |
+
+The server keeps no sessions, so clients don't need to initialize again after a restart. `GET /health` returns the status and version without a key. Search results leave out `uri`, because it contains the server's file path.
+
 ### AI Client Configuration
 
 #### Claude Desktop
