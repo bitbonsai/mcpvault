@@ -354,3 +354,22 @@ describe("flow-style lists stay unpadded (#288)", () => {
     expect(out).toBe("---\ntags: [mcpvault-eval, fixture]\nstatus: x\n---\nBody\n");
   });
 });
+
+describe("values longer than 80 characters stay on one line", () => {
+  const description = "A summary typed into the Obsidian properties panel that runs well past the eighty character mark.";
+  const longFields = [
+    `description: ${description}`,
+    `quoted: "${description}"`,
+    "aliases: [first alias, second alias, third alias, fourth alias, fifth alias, sixth alias]",
+  ].join("\n");
+
+  test.each(["\n", "\r\n"])("updateFrontmatter leaves untouched long values byte-identical (%j)", (eol) => {
+    const note = `---\n${longFields}\n---\nBody\n`.replace(/\n/g, eol);
+    const expected = `---\n${longFields}\nstatus: x\n---\nBody\n`.replace(/\n/g, eol);
+    expect(handler.updateFrontmatter(note, { status: "x" })).toBe(expected);
+  });
+
+  test("new frontmatter is written without folding", () => {
+    expect(handler.stringify({ description }, "Body\n")).toBe(`---\ndescription: ${description}\n---\nBody\n`);
+  });
+});
