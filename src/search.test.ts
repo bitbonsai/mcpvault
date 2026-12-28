@@ -221,6 +221,29 @@ describe("SearchService", () => {
     expect(results[0]!.p).toBe("many.md");
   });
 
+  test("keeps the note named after the query within the limit", async () => {
+    await writeNote("Kubernetes.md", "Control plane, nodes and pods.");
+    for (let i = 1; i <= 6; i++) {
+      await writeNote(`daily-${i}.md`, "kubernetes upgrade, kubernetes costs, kubernetes on-call.");
+    }
+
+    const results = await searchService.search({ query: "kubernetes" });
+
+    expect(results).toHaveLength(5);
+    expect(results[0]!.p).toBe("Kubernetes.md");
+  });
+
+  test("ranks a title with every query word above one with a single word", async () => {
+    await writeNote("Weekly plan.md", "Groceries.");
+    await writeNote("Project plan.md", "Milestones.");
+    await writeNote("Old project.md", "Archive.");
+
+    const results = await searchService.search({ query: "project plan" });
+
+    expect(results).toHaveLength(3);
+    expect(results[0]!.p).toBe("Project plan.md");
+  });
+
   // ============================================================================
   // RESULT SHAPE
   // ============================================================================
