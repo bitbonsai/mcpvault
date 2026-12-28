@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { createServer as createNodeServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler, type NodeIncomingMessageLike } from "@modelcontextprotocol/node";
@@ -18,8 +18,10 @@ export interface VaultHttpServer {
 
 const CLOSE_TIMEOUT_MS = 5000;
 
-function digest(value: string): Buffer {
-  return createHash("sha256").update(value).digest();
+// Constant time for keys of the right length; only the length can be inferred.
+function isSameKey(received: string, expected: Buffer): boolean {
+  const actual = Buffer.from(received);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -32,7 +34,7 @@ export function createVaultHttpServer(vaultPath: string, options: HttpServerOpti
   if (!apiKey) throw new Error("An API key is required");
   validateDisabledTools(serverOptions.disabledTools ?? []);
 
-  const expectedKey = digest(apiKey);
+  const expectedKey = Buffer.from(apiKey);
   // Every request gets its own MCP server. They share one file service because
   // its locks are what keep concurrent edits to a note from overwriting each other.
   const fileSystem = new FileSystemService(vaultPath);
@@ -66,7 +68,7 @@ export function createVaultHttpServer(vaultPath: string, options: HttpServerOpti
     }
 
     const key = req.headers["x-api-key"];
-    if (typeof key !== "string" || !timingSafeEqual(digest(key), expectedKey)) {
+    if (typeof key !== "string" || !isSameKey(key, expectedKey)) {
       sendJson(res, 401, { error: "Unauthorized. Provide X-API-Key header." });
       return;
     }

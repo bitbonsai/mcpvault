@@ -60,7 +60,9 @@ const listTools = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
 
 test("requires the API key for everything except the health check", async () => {
   const { url } = await start();
-  expect((await post(url, listTools, { "X-API-Key": "wrong" })).status).toBe(401);
+  for (const key of ["wrong", "", "x".repeat(apiKey.length), `${apiKey}x`]) {
+    expect((await post(url, listTools, { "X-API-Key": key })).status).toBe(401);
+  }
   expect((await fetch(`${url}/mcp`, { method: "POST" })).status).toBe(401);
   expect((await fetch(`${url}/other`)).status).toBe(401);
   expect((await fetch(`${url}/mcp-other`, { headers: { "X-API-Key": apiKey } })).status).toBe(404);
