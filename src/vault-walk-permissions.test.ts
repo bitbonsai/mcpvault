@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -146,6 +146,24 @@ describe("vault walks handle unreadable directories and files (#318)", () => {
     expect(moved.message).toContain("1 unreadable file");
     expect(JSON.stringify(moved)).not.toContain(vaultPath);
     expect(JSON.stringify(moved)).not.toContain(walkRoot);
+  });
+
+  test("moveNote counts an unreadable linked folder as an incomplete backlink scan (#73)", async () => {
+    const external = await mkdtemp(join(tmpdir(), "mcpvault-walk-ext-"));
+    try {
+      await mkdir(join(external, "locked"));
+      await writeFile(join(external, "Plan.md"), "Links to [[public/Target]].\n");
+      await symlink(external, join(vaultPath, "Shared"), "dir");
+      blockedDirs.set(resolve(join(walkRoot, "Shared/locked")), "EACCES");
+      const linked = new FileSystemService(vaultPath, new PathFilter(), new FrontmatterHandler(), { followSymlinks: true });
+
+      const moved = await linked.moveNote({ oldPath: "public/Target.md", newPath: "public/Renamed.md" });
+
+      expect(moved).toMatchObject({ success: true, linkedFrom: ["Shared/Plan.md"], backlinkScanIncomplete: true });
+      expect(moved.message).toContain("1 unreadable directory");
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
   });
 
   test("moveNote still succeeds when vault root readdir fails during post-move backlink scan (#274)", async () => {

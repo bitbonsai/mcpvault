@@ -84,8 +84,8 @@ function extractFrontmatterTags(frontmatter) {
     if (Array.isArray(raw)) {
         return raw.filter((t) => typeof t === 'string' && t.trim() !== '').map(t => t.trim());
     }
-    if (typeof raw === 'string' && raw.trim() !== '') {
-        return [raw.trim()];
+    if (typeof raw === 'string') { // "tags: a, b" is two tags: a tag has no spaces or commas
+        return raw.split(/[\s,]+/).filter(Boolean);
     }
     return [];
 }
@@ -941,7 +941,7 @@ export class FileSystemService {
         let hasDuplicateOldBasename = false;
         let unreadableDirs = 0;
         let unreadableFiles = 0;
-        const scanDirectory = async (dirPath, relativePath = '') => {
+        const scanDirectory = async (dirPath, relativePath, ancestors) => {
             let entries;
             try {
                 // Validate literal directory entries, not trimmed user arguments.
@@ -957,20 +957,48 @@ export class FileSystemService {
             }
             const subDirs = [];
             for (const entry of entries) {
-                // Never follow symlinks during vault-wide scans: avoids vault escapes,
-                // restricted/--exclude aliases, loops, and duplicate alias paths.
-                if (entry.isSymbolicLink())
+                // Links are only followed when the option is on, and then only to the
+                // targets scanNotes accepts.
+                if (entry.isSymbolicLink() && !ancestors)
                     continue;
                 const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
                 if (isExcludedSubtree(entryRelativePath, normalizedExcludes))
                     continue;
                 const fullEntryPath = join(dirPath, entry.name);
-                if (entry.isDirectory()) {
+                let kind = entry;
+                let realPath = fullEntryPath;
+                if (ancestors && (entry.isSymbolicLink() || entry.isDirectory())) {
                     if (!this.pathFilter.isAllowedForListing(entryRelativePath))
                         continue;
-                    subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
+                    const isNote = this.pathFilter.isAllowedNote(entryRelativePath);
+                    try {
+                        realPath = realpathSync.native(fullEntryPath);
+                        if (entry.isSymbolicLink()) {
+                            if (!isAllowedLinkTarget(this.vaultPath, fullEntryPath, realPath, this.pathFilter, isNote))
+                                continue;
+                            kind = await stat(fullEntryPath);
+                        }
+                    }
+                    catch (error) {
+                        // A broken or looping link has nothing to scan. Anything else is
+                        // counted, so the caller learns the scan was incomplete.
+                        if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes(error.code ?? ''))
+                            continue;
+                        if (isNote)
+                            unreadableFiles++;
+                        else
+                            unreadableDirs++;
+                        continue;
+                    }
+                    if (ancestors.has(realPath))
+                        continue;
                 }
-                else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+                if (kind.isDirectory()) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelativePath))
+                        continue;
+                    subDirs.push(scanDirectory(fullEntryPath, entryRelativePath, ancestors && new Set([...ancestors, realPath])));
+                }
+                else if (kind.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
                     if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
                         hasDuplicateOldBasename = true;
                     }
@@ -983,7 +1011,7 @@ export class FileSystemService {
                 await Promise.all(subDirs);
             }
         };
-        await scanDirectory(this.vaultPath);
+        await scanDirectory(this.vaultPath, '', this.followSymlinks ? new Set([this.vaultPath]) : undefined);
         const linkedFrom = [];
         const ambiguousLinksSkipped = [];
         const BATCH_SIZE = 32;

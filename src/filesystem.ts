@@ -96,8 +96,8 @@ function extractFrontmatterTags(frontmatter: Record<string, any> | undefined): s
   if (Array.isArray(raw)) {
     return raw.filter((t): t is string => typeof t === 'string' && t.trim() !== '').map(t => t.trim());
   }
-  if (typeof raw === 'string' && raw.trim() !== '') {
-    return [raw.trim()];
+  if (typeof raw === 'string') { // "tags: a, b" is two tags: a tag has no spaces or commas
+    return raw.split(/[\s,]+/).filter(Boolean);
   }
   return [];
 }
@@ -1034,7 +1034,11 @@ export class FileSystemService {
     let unreadableDirs = 0;
     let unreadableFiles = 0;
 
-    const scanDirectory = async (dirPath: string, relativePath: string = ''): Promise<void> => {
+    const scanDirectory = async (
+      dirPath: string,
+      relativePath: string,
+      ancestors: Set<string> | undefined
+    ): Promise<void> => {
       let entries;
       try {
         // Validate literal directory entries, not trimmed user arguments.
@@ -1051,19 +1055,41 @@ export class FileSystemService {
       const subDirs: Promise<void>[] = [];
 
       for (const entry of entries) {
-        // Never follow symlinks during vault-wide scans: avoids vault escapes,
-        // restricted/--exclude aliases, loops, and duplicate alias paths.
-        if (entry.isSymbolicLink()) continue;
+        // Links are only followed when the option is on, and then only to the
+        // targets scanNotes accepts.
+        if (entry.isSymbolicLink() && !ancestors) continue;
 
         const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
         if (isExcludedSubtree(entryRelativePath, normalizedExcludes)) continue;
 
         const fullEntryPath = join(dirPath, entry.name);
+        let kind: Pick<typeof entry, 'isDirectory' | 'isFile'> = entry;
+        let realPath = fullEntryPath;
 
-        if (entry.isDirectory()) {
+        if (ancestors && (entry.isSymbolicLink() || entry.isDirectory())) {
           if (!this.pathFilter.isAllowedForListing(entryRelativePath)) continue;
-          subDirs.push(scanDirectory(fullEntryPath, entryRelativePath));
-        } else if (entry.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
+          const isNote = this.pathFilter.isAllowedNote(entryRelativePath);
+          try {
+            realPath = realpathSync.native(fullEntryPath);
+            if (entry.isSymbolicLink()) {
+              if (!isAllowedLinkTarget(this.vaultPath, fullEntryPath, realPath, this.pathFilter, isNote)) continue;
+              kind = await stat(fullEntryPath);
+            }
+          } catch (error) {
+            // A broken or looping link has nothing to scan. Anything else is
+            // counted, so the caller learns the scan was incomplete.
+            if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+            if (isNote) unreadableFiles++;
+            else unreadableDirs++;
+            continue;
+          }
+          if (ancestors.has(realPath)) continue;
+        }
+
+        if (kind.isDirectory()) {
+          if (!this.pathFilter.isAllowedForListing(entryRelativePath)) continue;
+          subDirs.push(scanDirectory(fullEntryPath, entryRelativePath, ancestors && new Set([...ancestors, realPath])));
+        } else if (kind.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
           if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
             hasDuplicateOldBasename = true;
           }
@@ -1078,7 +1104,7 @@ export class FileSystemService {
       }
     };
 
-    await scanDirectory(this.vaultPath);
+    await scanDirectory(this.vaultPath, '', this.followSymlinks ? new Set([this.vaultPath]) : undefined);
 
     const linkedFrom: string[] = [];
     const ambiguousLinksSkipped: string[] = [];

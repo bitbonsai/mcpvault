@@ -2801,6 +2801,18 @@ describe("data integrity and correctness regressions", () => {
     expect(all.map(t => t.tag)).toEqual(expect.arrayContaining(["coffee", "new", "work/project", "home"]));
   });
 
+  test.each(["work, urgent", "work urgent"])("splits a one-line tags value into its tags (%s)", async (value) => {
+    await writeFile(join(testVaultPath, "tags.md"), `---\ntags: ${value}\n---\nBody\n`);
+    expect((await fileSystem.listAllTags()).map(t => t.tag).sort()).toEqual(["urgent", "work"]);
+
+    const added = await fileSystem.manageTags({ path: "tags.md", operation: "add", tags: ["work", "new"] });
+    expect(added.tags).toEqual(["work", "urgent", "new"]);
+
+    const removed = await fileSystem.manageTags({ path: "tags.md", operation: "remove", tags: ["urgent"] });
+    expect(removed.tags).toEqual(["work", "new"]);
+    expect((await fileSystem.readNote("tags.md")).frontmatter.tags).toEqual(["work", "new"]);
+  });
+
   test("write_note append/prepend without frontmatter preserves empty/JSON/BOM headers byte-for-byte", async () => {
     for (const [name, initial] of [
       ["empty.md", "---\n---\nhello\n"],
@@ -2908,6 +2920,28 @@ describe("linked notes", () => {
     } finally {
       fsFaults.rename = undefined;
     }
+  });
+
+  test("reports external backlinks when a local note moves", async () => {
+    await writeFile(join(external, "Plan.md"), "[[Local]]");
+    await symlink(vault, join(external, "back"), "dir");
+    await mkdir(join(external, ".git"));
+    await writeFile(join(external, ".git", "secret.md"), "[[Local]]");
+    await symlink(join(external, ".git"), join(vault, "Hidden"), "dir");
+    await symlink(join(external, "missing"), join(vault, "Dangling"), "dir");
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const moved = await service.moveNote({ oldPath: "Local.md", newPath: "Renamed.md" });
+    expect(moved).toMatchObject({ success: true, linkedFrom: ["Alias.md", path] });
+    expect(moved.backlinkScanIncomplete).toBeUndefined();
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const excluded = await service.moveNote({ oldPath: "Local.md", newPath: "Again.md" }, ["Shared/"]);
+    expect(excluded).toMatchObject({ success: true, linkedFrom: ["Alias.md"] });
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const defaults = await new FileSystemService(vault).moveNote({ oldPath: "Local.md", newPath: "Third.md" });
+    expect(defaults).toMatchObject({ success: true, linkedFrom: [] });
   });
 
   test("excludes linked directories and file aliases from walks", async () => {

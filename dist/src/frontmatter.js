@@ -9,7 +9,8 @@ const yamlEngine = {
     // yaml-1.1 bug where single-letter keys like 'y'/'n' become booleans.
     // Merge keys (<<) are not resolved, which is fine for Obsidian frontmatter.
     parse: (str) => parse(toLf(str)),
-    stringify: (data) => stringify(data),
+    // lineWidth 0: keep long values on one line, as Obsidian writes them.
+    stringify: (data) => stringify(data, { lineWidth: 0 }),
 };
 function withYamlEngine(options = {}) {
     return {
@@ -178,7 +179,7 @@ export class FrontmatterHandler {
                     doc.set(key, value);
                 }
             }
-            const yamlContent = applyEol(doc.toString({ flowCollectionPadding: false }), eol);
+            const yamlContent = applyEol(doc.toString({ flowCollectionPadding: false, lineWidth: 0 }), eol);
             return `---${eol}${yamlContent}---${eol}${content}`;
         }
         catch (error) {
