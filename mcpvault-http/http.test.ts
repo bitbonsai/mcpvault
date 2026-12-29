@@ -9,7 +9,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createVaultHttpServer, type HttpServerOptions, type VaultHttpServer } from "./http.js";
 
 const apiKey = "http-test-key";
-const builtServer = fileURLToPath(new URL("../dist/server-http.js", import.meta.url));
+const serverArgs = ["--import", "tsx", fileURLToPath(new URL("./server.ts", import.meta.url))];
 let vault: string;
 let running: VaultHttpServer[] = [];
 let clients: Client[] = [];
@@ -157,11 +157,11 @@ test("concurrent edits from separate requests are all kept", async () => {
   for (const line of lines) expect(content).toContain(line);
 });
 
-test("the built server reads the key from a file and exits cleanly on SIGTERM", async () => {
+test("the command reads the key from a file and exits cleanly on SIGTERM", async () => {
   const keyFile = join(vault, "key.txt");
   await writeFile(keyFile, `${apiKey}\n`);
   const env = { ...process.env, MCPVAULT_API_KEY: "", MCPVAULT_API_KEY_FILE: keyFile, MCPVAULT_PORT: "0" };
-  const child = spawn(process.execPath, [builtServer, vault, "--read-only"], { env });
+  const child = spawn(process.execPath, [...serverArgs, vault, "--read-only"], { env });
   try {
     const url = await new Promise<string>((resolve, reject) => {
       let output = "";
@@ -184,7 +184,16 @@ test("the built server reads the key from a file and exits cleanly on SIGTERM", 
     child.kill("SIGKILL");
   }
 
-  const both = spawnSync(process.execPath, [builtServer, vault], { env: { ...env, MCPVAULT_API_KEY: "x" }, encoding: "utf-8" });
+  const both = spawnSync(process.execPath, [...serverArgs, vault], { env: { ...env, MCPVAULT_API_KEY: "x" }, encoding: "utf-8" });
   expect(both.status).toBe(1);
   expect(both.stderr).toContain("not both");
 }, 15000);
+
+test("package.json lists everything the bundled server code needs", async () => {
+  const read = async (path: string) => JSON.parse(await readFile(new URL(path, import.meta.url), "utf-8"));
+  const [http, root] = await Promise.all([read("./package.json"), read("../package.json")]);
+  const { "@modelcontextprotocol/node": node, ...shared } = http.dependencies;
+  expect(shared).toEqual(root.dependencies);
+  expect(node).toBe(root.devDependencies["@modelcontextprotocol/node"]);
+  expect(http.version).toBe(root.version);
+});

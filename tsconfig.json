@@ -25,6 +25,7 @@
   "include": [
     "src/**/*",
     "server.ts",
+    "mcpvault-http/*.ts",
     "tests/**/*"
   ],
   "exclude": [

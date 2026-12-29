@@ -2,8 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer as createNodeServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler, type NodeIncomingMessageLike } from "@modelcontextprotocol/node";
-import { createServer, validateDisabledTools, type CreateServerOptions } from "./createServer.js";
-import { FileSystemService } from "./filesystem.js";
+import { createServer, validateDisabledTools, type CreateServerOptions } from "../src/createServer.js";
+import { FileSystemService } from "../src/filesystem.js";
 
 export interface HttpServerOptions extends Pick<CreateServerOptions, "version" | "readOnly" | "disabledTools" | "excludePaths"> {
   /** Value clients must send in the X-API-Key header. */

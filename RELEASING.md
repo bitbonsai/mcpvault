@@ -9,6 +9,7 @@ Never create a GitHub Release for a version already on npm, including versions p
 The release PR must contain every artifact users will receive:
 
 - the semver bump in `package.json` and `package-lock.json`
+- the same version and any dependency changes in `mcpvault-http/package.json`
 - source and tests
 - rebuilt `dist/` from the same source
 - `CHANGELOG.md`

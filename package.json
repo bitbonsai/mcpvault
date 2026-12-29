@@ -16,8 +16,7 @@
     }
   },
   "bin": {
-    "mcpvault": "dist/server.js",
-    "mcpvault-http": "dist/server-http.js"
+    "mcpvault": "dist/server.js"
   },
   "files": [
     "dist/**/*",
@@ -26,9 +25,10 @@
   ],
   "scripts": {
     "start": "tsx server.ts",
-    "start:http": "tsx server-http.ts",
+    "start:http": "tsx mcpvault-http/server.ts",
     "website": "cd website-shibumi && bun dev",
     "build": "tsc --project tsconfig.build.json",
+    "build:http": "tsc --project mcpvault-http/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "prepublishOnly": "npm run build && npm test",
@@ -41,7 +41,6 @@
     "ship:update": "bun scripts/ship.ts --update"
   },
   "dependencies": {
-    "@modelcontextprotocol/node": "^2.1.3",
     "@modelcontextprotocol/server": "^2.3.1",
     "gray-matter": "^4.0.3",
     "trash": "10.1.1",
@@ -50,6 +49,7 @@
   "devDependencies": {
     "@clack/prompts": "^1.7.0",
     "@modelcontextprotocol/client": "^2.3.1",
+    "@modelcontextprotocol/node": "^2.1.3",
     "@types/node": "^26.1.2",
     "tsx": "^4.23.9",
     "typescript": "^7.0.2",

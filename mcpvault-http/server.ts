@@ -4,13 +4,13 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseCliArgs } from "./src/cli.js";
-import { createVaultHttpServer } from "./src/http.js";
+import { parseCliArgs } from "../src/cli.js";
+import { createVaultHttpServer } from "./http.js";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageJsonPath = existsSync(join(scriptDir, "package.json"))
   ? join(scriptDir, "package.json")
-  : join(scriptDir, "../package.json");
+  : join(scriptDir, "../../package.json"); // compiled to build/mcpvault-http/
 const VERSION: string = JSON.parse(readFileSync(packageJsonPath, "utf-8")).version;
 
 const cliArgs = process.argv.slice(2);
