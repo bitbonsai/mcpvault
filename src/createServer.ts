@@ -11,6 +11,13 @@ export interface CreateServerOptions {
   version?: string;
   pathFilter?: PathFilter;
   frontmatterHandler?: FrontmatterHandler;
+  /**
+   * Share one file service between servers for the same vault. Its write locks
+   * only cover one instance, so servers created per request must share it.
+   */
+  fileSystem?: FileSystemService;
+  /** Include obsidian:// links, which contain the absolute vault path, in search results. Default true. */
+  obsidianUris?: boolean;
   /** Expose read tools only and reject direct calls to mutating tools. */
   readOnly?: boolean;
   /** Tool names to hide and reject in addition to read-only restrictions. */
@@ -321,6 +328,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
     version = "0.0.0",
     pathFilter = new PathFilter(),
     frontmatterHandler = new FrontmatterHandler(),
+    obsidianUris = true,
     readOnly = false,
     disabledTools = [],
     excludePaths = [],
@@ -336,7 +344,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
 
   const defaultExcludePaths = mergeExcludePaths([], excludePaths);
   const resolvedVaultPath = resolve(vaultPath);
-  const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
+  const fileSystem = options.fileSystem ?? new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
   const searchService = new SearchService(resolvedVaultPath, pathFilter);
 
   const server = new Server({ name, version }, {
@@ -447,7 +455,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
           });
           const indent = trimmedArgs.prettyPrint ? 2 : undefined;
           return {
-            content: [{ type: "text", text: JSON.stringify(results, null, indent) }]
+            content: [{ type: "text", text: JSON.stringify(obsidianUris ? results : results.map(({ uri: _uri, ...result }) => result), null, indent) }]
           };
         }
 

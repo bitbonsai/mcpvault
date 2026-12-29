@@ -192,6 +192,10 @@ npm start /path/to/your/obsidian/vault
 npm start ./Vault
 ```
 
+### Serving a vault over HTTP
+
+If your MCP client can't start a local process, use the separate [`@bitbonsai/mcpvault-http`](mcpvault-http/README.md) package.
+
 ### AI Client Configuration
 
 #### Claude Desktop

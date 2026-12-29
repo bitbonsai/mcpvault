@@ -294,7 +294,7 @@ export function validateDisabledTools(names) {
     }
 }
 export function createServer(vaultPath, options = {}) {
-    const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), readOnly = false, disabledTools = [], excludePaths = [], } = options;
+    const { name = "mcpvault", version = "0.0.0", pathFilter = new PathFilter(), frontmatterHandler = new FrontmatterHandler(), obsidianUris = true, readOnly = false, disabledTools = [], excludePaths = [], } = options;
     validateDisabledTools(disabledTools);
     const blockedTools = new Set(disabledTools);
     if (readOnly) {
@@ -304,7 +304,7 @@ export function createServer(vaultPath, options = {}) {
     }
     const defaultExcludePaths = mergeExcludePaths([], excludePaths);
     const resolvedVaultPath = resolve(vaultPath);
-    const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
+    const fileSystem = options.fileSystem ?? new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
     const searchService = new SearchService(resolvedVaultPath, pathFilter);
     const server = new Server({ name, version }, {
         capabilities: { tools: {} },
@@ -400,7 +400,7 @@ export function createServer(vaultPath, options = {}) {
                     });
                     const indent = trimmedArgs.prettyPrint ? 2 : undefined;
                     return {
-                        content: [{ type: "text", text: JSON.stringify(results, null, indent) }]
+                        content: [{ type: "text", text: JSON.stringify(obsidianUris ? results : results.map(({ uri: _uri, ...result }) => result), null, indent) }]
                     };
                 }
                 case "move_note": {

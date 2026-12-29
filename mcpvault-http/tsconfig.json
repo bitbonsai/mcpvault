@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "./build",
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["server.ts"],
+  "exclude": []
+}

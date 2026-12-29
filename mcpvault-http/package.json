@@ -1,0 +1,39 @@
+{
+  "name": "@bitbonsai/mcpvault-http",
+  "version": "0.20.0",
+  "description": "Serve an Obsidian vault to MCP clients over Streamable HTTP",
+  "homepage": "https://mcpvault.org",
+  "author": "bitbonsai",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mcpvault-http": "build/mcpvault-http/server.js"
+  },
+  "files": [
+    "build/**/*",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "npm --prefix .. run build:http && node -e \"fs.copyFileSync('../LICENSE','LICENSE')\"",
+    "postpack": "node -e \"fs.rmSync('LICENSE')\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.3.1",
+    "gray-matter": "^4.0.3",
+    "trash": "10.1.1",
+    "yaml": "^2.9.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bitbonsai/mcpvault.git",
+    "directory": "mcpvault-http"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
