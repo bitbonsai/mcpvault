@@ -152,6 +152,17 @@ describe("getNoteOutline", () => {
     expect(headings[2]).toEqual({ level: 3, text: "Heading 3", line: 9 });
   });
 
+  test("handles notes that start with a BOM", async () => {
+    await writeFile(join(testVaultPath, "bom.md"), "\uFEFF---\n# yaml comment\nstatus: draft\n---\n# Title\n");
+    await writeFile(join(testVaultPath, "bom-no-frontmatter.md"), "\uFEFF# First\n\n## Second\n");
+
+    expect(await fileSystem.getNoteOutline("bom.md")).toEqual([{ level: 1, text: "Title", line: 5 }]);
+    expect(await fileSystem.getNoteOutline("bom-no-frontmatter.md")).toEqual([
+      { level: 1, text: "First", line: 1 },
+      { level: 2, text: "Second", line: 3 }
+    ]);
+  });
+
   test("returns empty array for note with no headings", async () => {
     const testPath = "no-headings.md";
     await writeFile(join(testVaultPath, testPath), "Just some plain text.\n\nNo headings here.");

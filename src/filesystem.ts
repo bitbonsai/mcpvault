@@ -1559,7 +1559,8 @@ export class FileSystemService {
     }
     const fullPath = this.resolvePath(path);
     const raw = await readFile(fullPath, 'utf-8');
-    const lines = raw.split('\n');
+    // A UTF-8 BOM would hide frontmatter or a heading on the first line
+    const lines = raw.replace(/^\uFEFF/, '').split('\n');
     const headings: NoteHeading[] = [];
     // Per CommonMark ATX headings: up to 3 leading spaces are allowed before
     // the #s; the heading may have no text at all (bare `#`); and an optional
