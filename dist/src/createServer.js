@@ -126,12 +126,13 @@ const TOOLS = [
     },
     {
         name: "move_note",
-        description: "Move or rename a note in the vault. Reports vault-relative Markdown referrers needing repair in linkedFrom (and ambiguousLinksSkipped for ambiguous bare names) without rewriting other notes.",
+        description: "Move or rename a note in the vault. Reports vault-relative Markdown referrers needing repair in linkedFrom (and ambiguousLinksSkipped for ambiguous bare names) by default. Set updateLinks to repair unambiguous links.",
         inputSchema: {
             type: "object",
             properties: {
                 oldPath: { type: "string", description: "Current path of the note" },
                 newPath: { type: "string", description: "New path for the note" },
+                updateLinks: { type: "boolean", description: "Rewrite unambiguous wikilinks in vault notes after moving", default: false },
                 overwrite: { type: "boolean", description: "Allow overwriting existing file (default: false)", default: false }
             },
             required: ["oldPath", "newPath"]
@@ -406,6 +407,7 @@ export function createServer(vaultPath, options = {}) {
                 case "move_note": {
                     const overwrite = optionalBoolean(trimmedArgs.overwrite, "overwrite");
                     const result = await fileSystem.moveNote({
+                        updateLinks: optionalBoolean(trimmedArgs.updateLinks, "updateLinks") ?? false,
                         oldPath: trimmedArgs.oldPath,
                         newPath: trimmedArgs.newPath,
                         ...(overwrite !== undefined && { overwrite })

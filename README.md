@@ -815,7 +815,9 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
 }
 ```
 
-`move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
+Set `"updateLinks": true` to repair unambiguous wikilinks after the move. `linksUpdated` lists changed notes, `linkedFrom` lists notes still needing repair, and `linkUpdateFailures` lists failed edits. If the move succeeded, repair those notes separately rather than retrying the move. An incomplete scan prevents all rewrites. External notes are never modified.
+
+By default, `move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
 
 The scan skips excluded subtrees and symlinks. `backlinkScanIncomplete: true` means the move succeeded but the scan could not check every eligible file. Results may be partial.
 

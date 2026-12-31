@@ -2942,8 +2942,10 @@ describe("linked notes", () => {
     await symlink(join(external, "missing"), join(vault, "Dangling"), "dir");
 
     await writeFile(join(vault, "Local.md"), "local");
-    const moved = await service.moveNote({ oldPath: "Local.md", newPath: "Renamed.md" });
-    expect(moved).toMatchObject({ success: true, linkedFrom: ["Alias.md", path] });
+    const moved = await service.moveNote({ oldPath: "Local.md", newPath: "Renamed.md", updateLinks: true });
+    expect(moved).toMatchObject({ success: true, linkedFrom: ["Alias.md", path], linksUpdated: [] });
+    expect(moved.linkUpdateFailures).toBeUndefined();
+    expect(await readFile(join(external, 'Plan.md'), 'utf8')).toBe('[[Local]]');
     expect(moved.backlinkScanIncomplete).toBeUndefined();
 
     await writeFile(join(vault, "Local.md"), "local");
@@ -3011,6 +3013,38 @@ describe("linked notes", () => {
 // ============================================================================
 
 describe("moveNote backlink report (#274)", () => {
+  test.each([true, false])("repairs only live spans with source duplicate: %s", async duplicate => {
+    for (const dir of ['a', 'b', 'c']) await mkdir(join(testVaultPath, dir));
+    await writeFile(join(testVaultPath, 'a/Wisp.md'), '[[a/Wisp.md]]');
+    await writeFile(join(testVaultPath, 'b/Halo.md'), '');
+    if (duplicate) await writeFile(join(testVaultPath, 'b/Wisp.md'), '');
+    const ref = join(testVaultPath, 'Index.md');
+    const tail = '  \r\n> `[[a/Wisp]]` \\[[a/Wisp]]\r\n~~~\r\n[[a/Wisp]]\r\n~~~';
+    await writeFile(ref, '\ufeffIntro\r\n> | ![[a/Wisp#Sky\\|glow]] | [[Wisp|fog]]' + tail);
+    const result = await fileSystem.moveNote({ oldPath: 'a/Wisp.md', newPath: 'c/Halo.md', updateLinks: true });
+    expect(result.linksUpdated).toEqual(['Index.md', 'c/Halo.md']);
+    expect(await readFile(ref, 'utf8')).toBe(`\ufeffIntro\r\n> | ![[c/Halo#Sky\\|glow]] | [[${duplicate ? 'Wisp' : 'c/Halo'}|fog]]` + tail);
+    expect(await readFile(join(testVaultPath, 'c/Halo.md'), 'utf8')).toBe('[[c/Halo.md]]');
+  });
+
+  test.each(['sub/Old.md', 'sub/ New.md', 'sub/New .md'])('reports no edits for %s', async newPath => {
+    await mkdir(join(testVaultPath, 'sub'));
+    await writeFile(join(testVaultPath, 'Old.md'), '');
+    await writeFile(join(testVaultPath, 'Index.md'), '[[Old]]');
+    const result = await fileSystem.moveNote({oldPath: 'Old.md', newPath, updateLinks: true});
+    expect(result).toMatchObject({success: true, linksUpdated: []});
+    expect(await readFile(join(testVaultPath, 'Index.md'), 'utf8')).toBe('[[Old]]');
+  });
+
+  test('leaves ambiguous root destinations for manual repair', async () => {
+    await mkdir(join(testVaultPath, 'other'));
+    await writeFile(join(testVaultPath, 'other/New.md'), '');
+    await writeFile(join(testVaultPath, 'Old.md'), '');
+    await writeFile(join(testVaultPath, 'Index.md'), '[[Old]]');
+    const result = await fileSystem.moveNote({oldPath: 'Old.md', newPath: 'New.md', updateLinks: true});
+    expect(result).toMatchObject({success: true, linkedFrom: ['Index.md'], linksUpdated: []});
+    expect(await readFile(join(testVaultPath, 'Index.md'), 'utf8')).toBe('[[Old]]');
+  });
   test("reports sorted deduplicated Markdown referrers across all link forms without modifying any referrer", async () => {
     await mkdir(join(testVaultPath, "notes"), { recursive: true });
     await mkdir(join(testVaultPath, "deep/nested"), { recursive: true });

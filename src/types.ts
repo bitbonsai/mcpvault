@@ -86,6 +86,7 @@ export interface RankCandidate {
 
 // Move types
 export interface MoveNoteParams {
+  updateLinks?: boolean;
   oldPath: string;
   newPath: string;
   overwrite?: boolean;
@@ -105,6 +106,8 @@ export interface MoveResult {
   newPath: string;
   message: string;
   linkedFrom?: string[];
+  linksUpdated?: string[];
+  linkUpdateFailures?: string[];
   ambiguousLinksSkipped?: string[];
   backlinkScanIncomplete?: boolean;
 }

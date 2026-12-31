@@ -690,7 +690,7 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
   try {
     const { tools } = await client.listTools();
     const moveTool = tools.find((t) => t.name === "move_note");
-    expect(moveTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
+    expect(moveTool?.inputSchema.properties).toHaveProperty("updateLinks.default", false);
 
     const moveRes = await client.callTool({
       name: "move_note",
@@ -711,6 +711,13 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
     expect(await readFile(join(testVaultPath, "ref-a.md"), "utf8")).toBe("See ![[notes/Target#Sec]]\n");
     expect(await readFile(join(testVaultPath, "ref-b.md"), "utf8")).toBe("| [[Target\\|alias]] | and `[[Target]]`\n");
 
+    await writeFile(join(testVaultPath, "live.md"), "[[Renamed#A|B]]");
+    const repair = await client.callTool({ name: "move_note", arguments: {
+      oldPath: "notes/Renamed.md", newPath: "notes/Fixed.md", updateLinks: true,
+    }});
+    expect(JSON.parse((repair.content as any)[0].text).linksUpdated).toEqual(["live.md"]);
+    expect(await readFile(join(testVaultPath, "live.md"), "utf8")).toBe("[[Fixed#A|B]]");
+
     // Root duplicate ambiguity via MCP.
     await writeFile(join(testVaultPath, "Dup.md"), "# Root dup\n");
     await writeFile(join(testVaultPath, "notes/Dup.md"), "# Nested dup\n");
@@ -730,9 +737,9 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
     const moveFileRes = await client.callTool({
       name: "move_file",
       arguments: {
-        oldPath: "notes/Renamed.md",
+        oldPath: "notes/Fixed.md",
         newPath: "notes/Final.md",
-        confirmOldPath: "notes/Renamed.md",
+        confirmOldPath: "notes/Fixed.md",
         confirmNewPath: "notes/Final.md",
       },
     });

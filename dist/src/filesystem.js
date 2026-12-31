@@ -7,7 +7,7 @@ import trash from 'trash';
 import { FrontmatterHandler } from './frontmatter.js';
 import { PathFilter } from './pathfilter.js';
 import { generateObsidianUri } from './uri.js';
-import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile } from './wikilink/backlinks.js';
+import { buildMoveTargetSpec, classifyNoteLinks, isMarkdownFile, rewriteLinks } from './wikilink/backlinks.js';
 /**
  * True when `target` is `vault` or sits inside it. A cross-drive target on
  * Windows makes `relative()` return an absolute path ("D:\\x"), which a plain
@@ -292,7 +292,7 @@ export class FileSystemService {
             }
         }
     }
-    async atomicWrite(fullPath, content, path) {
+    async atomicWrite(fullPath, content, path, existingOnly = false) {
         let mode;
         try {
             const target = await stat(fullPath);
@@ -306,7 +306,10 @@ export class FileSystemService {
             if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT')
                 throw error;
         }
-        await mkdir(dirname(fullPath), { recursive: true });
+        if (existingOnly && mode === undefined)
+            throw new Error('Referrer disappeared');
+        if (!existingOnly)
+            await mkdir(dirname(fullPath), { recursive: true });
         const tmpPath = join(dirname(fullPath), `.mcpvault-${randomUUID()}.tmp`);
         const file = await open(tmpPath, 'wx', mode ?? 0o666);
         try {
@@ -319,6 +322,9 @@ export class FileSystemService {
             }
             finally {
                 await file.close();
+            }
+            if (existingOnly && (!lstatSync(fullPath).isFile() || this.resolvePath(path, true) !== fullPath)) {
+                throw new Error('Referrer changed during update');
             }
             await rename(tmpPath, fullPath);
         }
@@ -865,10 +871,10 @@ export class FileSystemService {
             // Delete the source file
             await unlink(oldFullPath);
             const canonicalOldPath = relative(this.vaultPath, oldFullPath).replace(/\\/g, '/');
-            const canonicalNewPath = relative(this.vaultPath, newFullPath).replace(/\\/g, '/');
             let scan;
             try {
-                scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths);
+                const canonicalNewPath = relative(this.vaultPath, this.resolvePath(newPath, true)).replace(/\\/g, '/');
+                scan = await this.findBacklinksForMove(canonicalOldPath, canonicalNewPath, excludePaths, params.updateLinks === true);
             }
             catch {
                 const oldFilename = canonicalOldPath.slice(canonicalOldPath.lastIndexOf('/') + 1);
@@ -882,6 +888,10 @@ export class FileSystemService {
                 };
             }
             const notes = [];
+            if (scan.linksUpdated?.length)
+                notes.push(`updated links in ${scan.linksUpdated.length} note(s)`);
+            if (scan.linkUpdateFailures?.length)
+                notes.push('some link updates failed (linkUpdateFailures); do not retry the move');
             if (scan.linkedFrom.length > 0) {
                 const n = scan.linkedFrom.length;
                 notes.push(`${n} ${n === 1 ? 'note still links' : 'notes still link'} to the old path (linkedFrom)`);
@@ -911,6 +921,8 @@ export class FileSystemService {
                 newPath,
                 message: `${baseMessage}${suffix}`,
                 linkedFrom: scan.linkedFrom,
+                ...(params.updateLinks === true && { linksUpdated: scan.linksUpdated ?? [] }),
+                ...(scan.linkUpdateFailures?.length && { linkUpdateFailures: scan.linkUpdateFailures }),
                 ...(scan.ambiguousLinksSkipped.length > 0 && { ambiguousLinksSkipped: scan.ambiguousLinksSkipped }),
                 ...(scan.incomplete && { backlinkScanIncomplete: true }),
             };
@@ -924,7 +936,7 @@ export class FileSystemService {
             };
         }
     }
-    async findBacklinksForMove(oldRelPath, newRelPath, excludePaths) {
+    async findBacklinksForMove(oldRelPath, newRelPath, excludePaths, updateLinks = false) {
         const spec = buildMoveTargetSpec(oldRelPath, newRelPath);
         if (spec.qualifiedTargets.size === 0 && spec.bareUnchanged) {
             return {
@@ -939,6 +951,8 @@ export class FileSystemService {
         const normalizedExcludes = (excludePaths ?? []).map(normalizeSubtree).filter(Boolean);
         const markdownFiles = [];
         let hasDuplicateOldBasename = false;
+        let duplicateNew = false;
+        const newFilename = newRelPath.slice(newRelPath.lastIndexOf('/') + 1);
         let unreadableDirs = 0;
         let unreadableFiles = 0;
         const scanDirectory = async (dirPath, relativePath, ancestors) => {
@@ -999,7 +1013,9 @@ export class FileSystemService {
                     subDirs.push(scanDirectory(fullEntryPath, entryRelativePath, ancestors && new Set([...ancestors, realPath])));
                 }
                 else if (kind.isFile() && this.pathFilter.isAllowedNote(entryRelativePath)) {
-                    if (entry.name === spec.oldFilename && entryRelativePath !== newRelPath) {
+                    if (entryRelativePath !== newRelPath && entry.name.toLowerCase() === newFilename.toLowerCase())
+                        duplicateNew = true;
+                    if (entry.name.toLowerCase() === spec.oldFilename.toLowerCase() && entryRelativePath !== newRelPath) {
                         hasDuplicateOldBasename = true;
                     }
                     if (isMarkdownFile(entry.name)) {
@@ -1041,8 +1057,43 @@ export class FileSystemService {
                     ambiguousLinksSkipped.push(batch[j]);
             }
         }
+        const linksUpdated = [];
+        const linkUpdateFailures = [];
+        const remaining = [];
+        // A root target cannot be qualified. Don't guess when the scan missed files.
+        const canRewrite = updateLinks && !unreadableDirs && !unreadableFiles &&
+            !(duplicateNew && !newRelPath.includes('/')) && !/[#|\[\]`\r\n]/.test(newRelPath) &&
+            newRelPath.replace(/\.md$/i, '').split('/').every(part => part && part === part.trim());
+        for (const file of linkedFrom.sort()) {
+            if (canRewrite) {
+                try {
+                    const path = join(this.vaultPath, file);
+                    // Only write direct entries, never an alias into an excluded or external tree.
+                    if (this.resolvePath(path, true, false) === path) {
+                        await this.withPathLock(path, async (fullPath) => {
+                            if (fullPath !== path || this.resolvePath(path, true) !== fullPath)
+                                throw new Error('Referrer changed');
+                            const content = await readFile(fullPath, 'utf8');
+                            if (content.includes('\uFFFD'))
+                                throw new Error('Cannot safely round-trip note');
+                            const next = rewriteLinks(content, spec, newRelPath, hasDuplicateOldBasename, duplicateNew);
+                            if (content !== next) {
+                                await this.atomicWrite(fullPath, next, path, true);
+                                linksUpdated.push(file);
+                            }
+                        });
+                        continue;
+                    }
+                }
+                catch {
+                    linkUpdateFailures.push(file);
+                }
+            }
+            remaining.push(file);
+        }
         return {
-            linkedFrom: linkedFrom.sort(),
+            ...(updateLinks && { linksUpdated, linkUpdateFailures }),
+            linkedFrom: remaining,
             ambiguousLinksSkipped: ambiguousLinksSkipped.sort(),
             incomplete: unreadableDirs > 0 || unreadableFiles > 0,
             unreadableDirs,

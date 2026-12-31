@@ -159,7 +159,9 @@ function extractTargetFromInner(inner: string): string | null {
   return target;
 }
 
-function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
+type LinkSpan = { target: string; start: number };
+
+function scanChunkForWikiLinks(chunk: string, targets: LinkSpan[], offset: number): void {
   const len = chunk.length;
   // Only search forward for a closer that exists. A successful search skips
   // the span, so unmatched runs of distinct lengths can't rescan the suffix.
@@ -210,7 +212,7 @@ function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
 
       const target = extractTargetFromInner(chunk.slice(i + 2, close));
       if (target !== null) {
-        targets.push(target);
+        targets.push({ target, start: offset + chunk.indexOf(target, i + 2) });
       }
       i = close + 2;
       continue;
@@ -226,7 +228,13 @@ function scanChunkForWikiLinks(chunk: string, targets: string[]): void {
  * escaped literals (`\[[...]]`, `\![[...]]`).
  */
 export function extractWikiLinkTargets(content: string): string[] {
-  const targets: string[] = [];
+  return scanLinks(content).map(link => link.target);
+}
+
+function scanLinks(content: string): LinkSpan[] {
+  const targets: LinkSpan[] = [];
+  let offset = 0;
+  let paragraphStart = 0;
   const lines = content.split('\n');
 
   let quoteDepth = 0;
@@ -242,12 +250,14 @@ export function extractWikiLinkTargets(content: string): string[] {
     const chunk = paragraphLines.join('\n');
     paragraphLines.length = 0;
     if (chunk.includes('[[')) {
-      scanChunkForWikiLinks(chunk, targets);
+      scanChunkForWikiLinks(chunk, targets, paragraphStart);
     }
   };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const rawLine = lines[lineIndex]!;
+    const lineStart = offset;
+    offset += rawLine.length + 1;
     let line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
 
     if (lineIndex === 0) {
@@ -270,7 +280,7 @@ export function extractWikiLinkTargets(content: string): string[] {
       // Scan each YAML property line independently so a backtick in one field
       // cannot pair with a backtick in another field and hide a wiki link.
       if (line.includes('[[')) {
-        scanChunkForWikiLinks(line, targets);
+        scanChunkForWikiLinks(rawLine, targets, lineStart);
       }
       continue;
     }
@@ -326,16 +336,36 @@ export function extractWikiLinkTargets(content: string): string[] {
     if (HEADING_RE.test(line)) {
       flushParagraph();
       if (line.includes('[[')) {
-        scanChunkForWikiLinks(line, targets);
+        scanChunkForWikiLinks(rawLine, targets, lineStart);
       }
       continue;
     }
 
-    paragraphLines.push(line);
+    // Keep quote prefixes and CRs so offsets refer to the unmodified source.
+    if (!paragraphLines.length) paragraphStart = lineStart;
+    paragraphLines.push(rawLine);
   }
 
   flushParagraph();
   return targets;
+}
+
+export function rewriteLinks(content: string, spec: MoveTargetSpec, destination: string,
+  duplicateOld: boolean, duplicateNew: boolean): string {
+  const filename = basenameOf(destination);
+  let result = '';
+  let cursor = 0;
+  for (const { target, start } of scanLinks(content)) {
+    const qualified = spec.qualifiedTargets.has(target);
+    if (!qualified && (duplicateOld || spec.bareUnchanged || !spec.bareTargets.has(target))) continue;
+    let replacement = qualified || duplicateNew ? destination : filename;
+    if (spec.oldFilename.toLowerCase().endsWith('.md') && basenameOf(target) !== spec.oldFilename) {
+      replacement = replacement.replace(/\.md$/i, '');
+    }
+    result += content.slice(cursor, start) + replacement;
+    cursor = start + target.length;
+  }
+  return result + content.slice(cursor);
 }
 
 export function classifyNoteLinks(
