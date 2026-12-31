@@ -1,3 +1,4 @@
+import { posix, win32 } from 'node:path';
 import type { PathFilterConfig } from "./types.js";
 
 export class PathFilter {
@@ -9,6 +10,7 @@ export class PathFilter {
   // lowercased against each path segment.
   private static readonly RESTRICTED_SEGMENTS = new Set([
     '.obsidian',
+    '.trash',
     '.git',
     'node_modules',
     '.ds_store',
@@ -122,6 +124,25 @@ export class PathFilter {
 
     // Listing includes non-note files, but still blocks restricted system paths
     return !this.isIgnoredPath(normalizedPath);
+  }
+
+  isAllowedExternalTarget(targetPath: string, options: { requireNote?: boolean; rootPath?: string } = {}): boolean {
+    // Strip drive and UNC roots before checking for NTFS streams.
+    const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(targetPath) ? win32 : posix;
+    const tail = targetPath.slice(paths.parse(targetPath).root.length).replace(/\\/g, '/');
+    for (const segment of this.canonicalizeForMatch(tail).split('/')) {
+      if (segment.includes(':') || PathFilter.RESTRICTED_SEGMENTS.has(segment.toLowerCase())) return false;
+    }
+    // Dotted ancestors above a linked directory (e.g. ~/.local) are fine.
+    const name = paths.basename(targetPath);
+    if (!this.isAllowedForListing(name) || (options.requireNote && !this.isAllowedNote(name))) return false;
+    if (options.rootPath) {
+      const rel = paths.relative(options.rootPath, targetPath);
+      if (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + paths.sep)) {
+        return this.isAllowedForListing(rel);
+      }
+    }
+    return true;
   }
 
   private isIgnoredPath(normalizedPath: string): boolean {
