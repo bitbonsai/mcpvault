@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-31
+
+### Fixed
+
+- Rank title matches higher in `search_notes` (#330), keep long YAML values on one line during updates (#329), and split comma-separated frontmatter tags (#331). Thanks @abhiishek-sharma.
+- Recognize frontmatter and first-line headings in notes with a UTF-8 byte order mark in search and outlines (#334). Thanks @kresnapandu.
+
 ## [0.20.0] - 2026-12-22
 
 ### Added

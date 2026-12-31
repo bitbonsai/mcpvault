@@ -57,9 +57,11 @@ export class SearchService {
             const batch = allowedFiles.slice(start, start + BATCH_SIZE);
             const contents = await Promise.all(batch.map(f => readFile(f.fullPath, 'utf-8').catch(() => null)));
             for (let i = 0; i < batch.length; i++) {
-                const content = contents[i];
-                if (content === null || content === undefined)
+                const raw = contents[i];
+                if (raw === null || raw === undefined)
                     continue;
+                // A UTF-8 BOM would hide the frontmatter from the matches below
+                const content = raw.replace(/^\uFEFF/, '');
                 const { relativePath } = batch[i];
                 let searchableText = '';
                 let lineOffset = 0;
