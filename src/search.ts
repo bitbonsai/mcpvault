@@ -84,8 +84,10 @@ export class SearchService {
       );
 
       for (let i = 0; i < batch.length; i++) {
-        const content = contents[i];
-        if (content === null || content === undefined) continue;
+        const raw = contents[i];
+        if (raw === null || raw === undefined) continue;
+        // A UTF-8 BOM would hide the frontmatter from the matches below
+        const content = raw.replace(/^\uFEFF/, '');
 
         const { relativePath } = batch[i]!;
         let searchableText = '';
