@@ -15,7 +15,7 @@ const CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
 export function registerHomeRoute(app: Hono, publicDir: string, turnstileSiteKey = ""): void {
   app.get("/", async (c) => {
-    const newsletter = new Date().toISOString().startsWith("2027-01-") ? "/newsletter/new-year-2027/" : undefined;
+    const newsletter = Date.now() < Date.UTC(2027, 1, 1) ? "/newsletter/new-year-2027/" : undefined;
     if (prefersMarkdown(c.req.header("accept"))) {
       const file = Bun.file(join(publicDir, "index.md"));
       if (await file.exists()) {

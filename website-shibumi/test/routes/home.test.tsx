@@ -25,10 +25,10 @@ afterAll(async () => {
   await rm(publicDir, { recursive: true, force: true });
 });
 
-test("New Year callout runs only through January 2027 UTC", async () => {
+test("New Year callout is live on New Year’s Eve and expires February 1 UTC", async () => {
   try {
     for (const [date, shown] of [
-      ["2026-12-31T23:59:59Z", false], ["2027-01-01T00:00:00Z", true],
+      ["2026-12-31T22:47:00Z", true], ["2027-01-01T00:00:00Z", true],
       ["2027-01-31T23:59:59Z", true], ["2027-02-01T00:00:00Z", false],
     ] as const) {
       setSystemTime(new Date(date));
