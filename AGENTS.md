@@ -145,6 +145,7 @@ When modifying file operations:
 - MCP SDK v2 uses split `@modelcontextprotocol/server`, `/client`, `/core`, `/node` packages. `@modelcontextprotocol/sdk@latest` remains v1.x.
 - Version bump updates website nav/Hero automatically only. Manually sync `website-shibumi/src/components/UpdateCallout.tsx`, `website-shibumi/public/index.md`, and `CHANGELOG.md`.
 - Production npm publishing is triggered by a GitHub Release and runs with provenance. Follow `RELEASING.md`; do not manually run `npm publish` for normal production releases, and do not backfill a release for an npm version that already exists.
+- The January 2027 homepage banner expires February 1 UTC. `/newsletter/new-year-2027/` reuses `src/emails/new-year-2027.html` inside `website-shibumi/`, dropping `[data-email-only]` rows and replacing CID images with public assets. Keep the Markdown edition under `public/newsletter/` in sync.
 - website-shibumi Hono JSX: escapes string children even inside `<script>` — JSON-LD/inline scripts need `raw()`; HTML entities in JSX text double-escape, use literal Unicode chars.
 - Bun TSX parser rejects dotted attribute names: Alpine modifiers need spread form `{...{"x-on:click.outside": "close()"}}`.
 - Hono `c.header()` in middleware after `next()` rebuilds Response from `.body` — drops `Bun.file().slice()` Range bodies (video 206 becomes full file). Mutate `c.res.headers.set()` directly.

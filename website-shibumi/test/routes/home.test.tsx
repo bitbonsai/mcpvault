@@ -5,7 +5,7 @@
  * shell.test.tsx) so the Markdown-negotiation branch, static-file fallback,
  * and CSS route are all exercised the way a real request would hit them.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,23 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(publicDir, { recursive: true, force: true });
+});
+
+test("New Year callout runs only through January 2027 UTC", async () => {
+  try {
+    for (const [date, shown] of [
+      ["2026-12-31T23:59:59Z", false], ["2027-01-01T00:00:00Z", true],
+      ["2027-01-31T23:59:59Z", true], ["2027-02-01T00:00:00Z", false],
+    ] as const) {
+      setSystemTime(new Date(date));
+      for (const accept of ["text/html", "text/markdown"]) {
+        const body = await (await app.request("/", { headers: { accept } })).text();
+        expect(body.includes("/newsletter/new-year-2027/")).toBe(shown);
+      }
+    }
+  } finally {
+    setSystemTime();
+  }
 });
 
 describe("GET / (HTML)", () => {

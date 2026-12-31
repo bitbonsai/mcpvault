@@ -40,9 +40,9 @@ export interface UpdatesCalloutData {
   toggle(this: UpdatesCalloutData): void;
 }
 
-export function updatesCallout(): UpdatesCalloutData {
+export function updatesCallout(hash = globalThis.location?.hash): UpdatesCalloutData {
   return {
-    expanded: false,
+    expanded: hash === "#recent-updates",
     toggle() {
       this.expanded = !this.expanded;
     },

@@ -6,6 +6,11 @@ import { describe, expect, test } from "bun:test";
 import { updatesCallout } from "../../src/client/updates-callout";
 
 describe("updatesCallout()", () => {
+  test("only the release history link opens the panel on arrival", () => {
+    expect(updatesCallout("#recent-updates").expanded).toBe(true);
+    expect(updatesCallout("#install").expanded).toBe(false);
+  });
+
   test("starts collapsed", () => {
     expect(updatesCallout().expanded).toBe(false);
   });

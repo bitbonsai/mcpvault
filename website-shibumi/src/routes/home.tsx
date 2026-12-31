@@ -15,10 +15,12 @@ const CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
 export function registerHomeRoute(app: Hono, publicDir: string, turnstileSiteKey = ""): void {
   app.get("/", async (c) => {
+    const newsletter = new Date().toISOString().startsWith("2027-01-") ? "/newsletter/new-year-2027/" : undefined;
     if (prefersMarkdown(c.req.header("accept"))) {
       const file = Bun.file(join(publicDir, "index.md"));
       if (await file.exists()) {
-        return new Response(file, {
+        const body = newsletter ? `[Happy New Year! Read our note to the community.](${newsletter})\n\n${await file.text()}` : file;
+        return new Response(body, {
           status: 200,
           headers: {
             "content-type": "text/markdown; charset=utf-8",
@@ -28,7 +30,7 @@ export function registerHomeRoute(app: Hono, publicDir: string, turnstileSiteKey
       }
     }
 
-    return c.html(<HomePage currentPath={c.req.path} version={packageVersion} turnstileSiteKey={turnstileSiteKey} />, 200, {
+    return c.html(<HomePage currentPath={c.req.path} version={packageVersion} turnstileSiteKey={turnstileSiteKey} newsletter={newsletter} />, 200, {
       "cache-control": CACHE_CONTROL,
     });
   });
