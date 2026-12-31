@@ -1,5 +1,7 @@
 import { join, relative, resolve } from 'path';
-import { readFile, readdir } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { isAllowedLinkTarget } from './filesystem.js';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { generateObsidianUri } from './uri.js';
 /** Normalize a subtree path: forward slashes, no leading/trailing slashes. */
 function normalizeSubtree(p) {
@@ -13,10 +15,19 @@ function isUnderSubtree(relativePath, subtree) {
 }
 export class SearchService {
     pathFilter;
+    canonicalVault;
     vaultPath;
-    constructor(vaultPath, pathFilter) {
+    constructor(vaultPath, pathFilter, options) {
         this.pathFilter = pathFilter;
         this.vaultPath = resolve(vaultPath);
+        if (options?.followSymlinks) {
+            try {
+                this.canonicalVault = realpathSync.native(this.vaultPath);
+            }
+            catch {
+                this.canonicalVault = this.vaultPath;
+            }
+        }
     }
     async search(params) {
         const { query, limit = 5, searchContent = true, searchFrontmatter = false, caseSensitive = false, pathPrefix, excludePaths } = params;
@@ -57,9 +68,11 @@ export class SearchService {
             const batch = allowedFiles.slice(start, start + BATCH_SIZE);
             const contents = await Promise.all(batch.map(f => readFile(f.fullPath, 'utf-8').catch(() => null)));
             for (let i = 0; i < batch.length; i++) {
-                const content = contents[i];
-                if (content === null || content === undefined)
+                const raw = contents[i];
+                if (raw === null || raw === undefined)
                     continue;
+                // A UTF-8 BOM would hide the frontmatter from the matches below
+                const content = raw.replace(/^\uFEFF/, '');
                 const { relativePath } = batch[i];
                 let searchableText = '';
                 let lineOffset = 0;
@@ -184,27 +197,51 @@ export class SearchService {
         const results = this.rerank(candidates, scoringTerms, termDocFreq, docCount, totalDocLength, maxLimit);
         return results;
     }
-    async findMarkdownFiles(dirPath, relativePath = '', normalizedPrefix = '', normalizedExcludes = []) {
+    async findMarkdownFiles(dirPath, relativePath = '', normalizedPrefix = '', normalizedExcludes = [], ancestors = this.canonicalVault ? new Set([this.canonicalVault]) : undefined) {
         const markdownFiles = [];
         try {
             const entries = await readdir(dirPath, { withFileTypes: true });
             const subDirs = [];
             for (const entry of entries) {
                 const entryRelative = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+                if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex)))
+                    continue;
                 const fullPath = join(dirPath, entry.name);
-                if (entry.isDirectory()) {
+                let kind = entry;
+                let realPath = fullPath;
+                if (ancestors && this.canonicalVault && (entry.isSymbolicLink() || entry.isDirectory())) {
                     if (!this.pathFilter.isAllowedForListing(entryRelative))
                         continue;
-                    if (normalizedExcludes.some(ex => isUnderSubtree(entryRelative, ex)))
+                    try {
+                        realPath = realpathSync.native(fullPath);
+                        if (entry.isSymbolicLink()) {
+                            const candidate = join(this.canonicalVault, entryRelative);
+                            const requireNote = this.pathFilter.isAllowedNote(entryRelative);
+                            if (!isAllowedLinkTarget(this.canonicalVault, candidate, realPath, this.pathFilter, requireNote))
+                                continue;
+                            kind = await stat(fullPath);
+                        }
+                    }
+                    catch (error) {
+                        if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(error.code ?? ''))
+                            continue;
+                        throw error;
+                    }
+                    if (ancestors.has(realPath))
+                        continue;
+                }
+                if (kind.isDirectory()) {
+                    if (!this.pathFilter.isAllowedForListing(entryRelative))
                         continue;
                     if (normalizedPrefix &&
                         !isUnderSubtree(entryRelative, normalizedPrefix) &&
                         !normalizedPrefix.startsWith(entryRelative + '/')) {
                         continue;
                     }
-                    subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes));
+                    const branch = ancestors && new Set([...ancestors, realPath]);
+                    subDirs.push(this.findMarkdownFiles(fullPath, entryRelative, normalizedPrefix, normalizedExcludes, branch));
                 }
-                else if (entry.isFile() && entry.name.endsWith('.md')) {
+                else if (kind.isFile() && entry.name.endsWith('.md')) {
                     markdownFiles.push(fullPath);
                 }
             }
@@ -214,8 +251,9 @@ export class SearchService {
                 }
             }
         }
-        catch {
-            // Skip directories that can't be read
+        catch (error) {
+            if (!relativePath || !['EACCES', 'EPERM'].includes(error.code ?? ''))
+                throw error;
         }
         return markdownFiles;
     }

@@ -10,6 +10,7 @@ import { existsSync, realpathSync } from "fs";
 // bindings filesystem.ts already imported. Faults are injected at the
 // node:fs/promises boundary and cleared in each test's finally.
 const fsFaults = vi.hoisted(() => ({
+  rename: undefined as Error | undefined,
   readFile: undefined as Error | undefined,
   writeFile: undefined as Error | undefined,
 }));
@@ -18,6 +19,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    rename: (...args: Parameters<typeof actual.rename>) => {
+      if (fsFaults.rename) throw fsFaults.rename;
+      return actual.rename(...args);
+    },
     readFile: (...args: any[]) => {
       if (fsFaults.readFile) {
         throw fsFaults.readFile;
@@ -150,6 +155,17 @@ describe("getNoteOutline", () => {
     expect(headings[0]).toEqual({ level: 1, text: "Heading 1", line: 1 });
     expect(headings[1]).toEqual({ level: 2, text: "Heading 2", line: 5 });
     expect(headings[2]).toEqual({ level: 3, text: "Heading 3", line: 9 });
+  });
+
+  test("handles notes that start with a BOM", async () => {
+    await writeFile(join(testVaultPath, "bom.md"), "\uFEFF---\n# yaml comment\nstatus: draft\n---\n# Title\n");
+    await writeFile(join(testVaultPath, "bom-no-frontmatter.md"), "\uFEFF# First\n\n## Second\n");
+
+    expect(await fileSystem.getNoteOutline("bom.md")).toEqual([{ level: 1, text: "Title", line: 5 }]);
+    expect(await fileSystem.getNoteOutline("bom-no-frontmatter.md")).toEqual([
+      { level: 1, text: "First", line: 1 },
+      { level: 2, text: "Second", line: 3 }
+    ]);
   });
 
   test("returns empty array for note with no headings", async () => {
@@ -2850,11 +2866,185 @@ describe("vault path with a trailing separator (drive or share root, #281)", () 
   });
 });
 
+describe("linked notes", () => {
+  let vault: string;
+  let external: string;
+  let service: FileSystemService;
+  const path = "Shared/Plan.md";
+
+  beforeEach(async () => {
+    vault = join(testVaultPath, "vault");
+    external = join(testVaultPath, ".local", "notes");
+    await mkdir(vault);
+    await mkdir(external, { recursive: true });
+    await writeFile(join(external, "Plan.md"), "# Plan\n#shared");
+    await symlink(external, join(vault, "Shared"), "dir");
+    await symlink(join(external, "Plan.md"), join(vault, "Alias.md"));
+    service = new FileSystemService(vault, undefined, undefined, { followSymlinks: true });
+  });
+
+  test("requires opt-in and exposes only vault paths", async () => {
+    const defaults = new FileSystemService(vault);
+    expect(await defaults.listDirectory()).toEqual({ files: [], directories: [] });
+    await expect(defaults.readNote(path)).rejects.toThrow(/outside vault/);
+    expect((await defaults.getVaultStats()).totalNotes).toBe(0);
+    expect(await service.listDirectory()).toEqual({ files: ["Alias.md"], directories: ["Shared"] });
+    expect((await service.listDirectory("Shared")).files).toEqual(["Plan.md"]);
+    expect((await service.readNote(path)).content).toContain("# Plan");
+    expect(await service.getNotesInfo([path])).toMatchObject([{ path, size: expect.any(Number) }]);
+    expect(await service.getNoteOutline(path)).toMatchObject([{ text: "Plan" }]);
+    expect(await service.readNoteLines({ path, startLine: 1, endLine: 1 })).toBe("# Plan");
+    expect(await service.manageTags({ path, operation: "list" })).toMatchObject({ success: true, tags: ["shared"] });
+    for (const bad of ["../.local/notes/Plan.md", join(external, "Plan.md")]) {
+      await expect(service.readNote(bad)).rejects.toThrow(/traversal|denied/i);
+      await expect(service.writeNote({ path: bad, content: "bad" })).rejects.toThrow();
+    }
+  });
+
+  test("rejects writes and both move directions across external links", async () => {
+    await service.writeNote({ path: "local.md", content: "local" });
+    for (const operation of ["add", "remove"] as const) {
+      expect(await service.manageTags({ path, operation, tags: ["shared"] })).toMatchObject({ success: false });
+    }
+    for (const dest of ["Alias.md", "Shared/new/file.md"]) {
+      await expect(service.writeNote({ path: dest, content: "changed" })).rejects.toThrow(/outside vault/);
+    }
+    for (const [oldPath, newPath] of [[path, "moved.md"], ["local.md", "Shared/new.md"]] as const) {
+      await expect(service.moveNote({ oldPath, newPath })).rejects.toThrow(/outside vault/);
+      await expect(service.moveFile({ oldPath, newPath, confirmOldPath: oldPath, confirmNewPath: newPath })).rejects.toThrow(/outside vault/);
+    }
+    expect(existsSync(join(external, "new"))).toBe(false);
+    expect(await readFile(join(external, "Plan.md"), "utf8")).toContain("# Plan");
+  });
+
+  test("edits internal link targets and preserves the note on cross-device trash failure", async () => {
+    await writeFile(join(vault, "local.md"), "before");
+    await symlink(join(vault, "local.md"), join(vault, "internal.md"));
+    await service.writeNote({ path: "internal.md", content: "after" });
+    expect(realpathSync.native(join(vault, "internal.md"))).toBe(realpathSync.native(join(vault, "local.md")));
+    fsFaults.rename = Object.assign(new Error("Cross-device rename"), { code: "EXDEV" });
+    try {
+      const result = await service.deleteNote({ path: "local.md", confirmPath: "local.md", trashMode: "local" });
+      expect(result.success).toBe(false);
+      expect(await readFile(join(vault, "local.md"), "utf8")).toContain("after");
+      expect(existsSync(join(vault, ".trash/local.md"))).toBe(false);
+    } finally {
+      fsFaults.rename = undefined;
+    }
+  });
+
+  test("reports external backlinks when a local note moves", async () => {
+    await writeFile(join(external, "Plan.md"), "[[Local]]");
+    await symlink(vault, join(external, "back"), "dir");
+    await mkdir(join(external, ".git"));
+    await writeFile(join(external, ".git", "secret.md"), "[[Local]]");
+    await symlink(join(external, ".git"), join(vault, "Hidden"), "dir");
+    await symlink(join(external, "missing"), join(vault, "Dangling"), "dir");
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const moved = await service.moveNote({ oldPath: "Local.md", newPath: "Renamed.md", updateLinks: true });
+    expect(moved).toMatchObject({ success: true, linkedFrom: ["Alias.md", path], linksUpdated: [] });
+    expect(moved.linkUpdateFailures).toBeUndefined();
+    expect(await readFile(join(external, 'Plan.md'), 'utf8')).toBe('[[Local]]');
+    expect(moved.backlinkScanIncomplete).toBeUndefined();
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const excluded = await service.moveNote({ oldPath: "Local.md", newPath: "Again.md" }, ["Shared/"]);
+    expect(excluded).toMatchObject({ success: true, linkedFrom: ["Alias.md"] });
+
+    await writeFile(join(vault, "Local.md"), "local");
+    const defaults = await new FileSystemService(vault).moveNote({ oldPath: "Local.md", newPath: "Third.md" });
+    expect(defaults).toMatchObject({ success: true, linkedFrom: [] });
+  });
+
+  test("excludes linked directories and file aliases from walks", async () => {
+    const excludePaths = ["Shared/", "Alias.md"];
+    expect(await service.getVaultStats(5, excludePaths)).toMatchObject({ totalNotes: 0, totalFolders: 0 });
+    expect(await service.listAllTags({ excludePaths })).toEqual([]);
+    expect(await service.findPathForWikiLink("Plan", excludePaths)).toEqual([]);
+  });
+
+  test("skips restricted, disguised and dangling targets", async () => {
+    for (const [index, root] of [vault, external].entries()) {
+      for (const dir of [".git", ".obsidian", "node_modules", ".ssh"]) {
+        const alias = `link${index}${dir}`;
+        await mkdir(join(root, dir));
+        await writeFile(join(root, dir, "secret.md"), "#private");
+        await symlink(join(root, dir), join(vault, alias), "dir");
+        await expect(service.readNote(`${alias}/secret.md`)).rejects.toThrow(/denied/i);
+      }
+      for (const name of [".secret.md", "LICENSE"]) {
+        const alias = `alias${index}${name}.md`;
+        await writeFile(join(root, name), "#private");
+        await symlink(join(root, name), join(vault, alias));
+        await expect(service.readNote(alias)).rejects.toThrow(/denied/i);
+      }
+    }
+    await symlink(join(external, ".ssh/secret.md"), join(external, "hidden.md"));
+    await expect(service.readNote("Shared/hidden.md")).rejects.toThrow(/denied/i);
+    expect((await service.listDirectory("Shared")).files).not.toContain("hidden.md");
+    await symlink("loop-b", join(vault, "loop-a"), "dir");
+    await symlink("loop-a", join(vault, "loop-b"), "dir");
+    await expect(service.listDirectory("loop-a")).rejects.toThrow(/Circular symlink/);
+    await symlink(join(external, "missing.md"), join(vault, "broken.md"));
+    await expect(service.writeNote({ path: "broken.md", content: "x" })).rejects.toThrow(/Cannot resolve symlink/);
+    // The vault-root LICENSE written above is a real file, so listing shows it;
+    // none of the aliases to restricted or dangling targets appear.
+    expect(await service.listDirectory()).toEqual({ directories: ["Shared"], files: ["Alias.md", "LICENSE"] });
+    expect((await service.getVaultStats()).totalNotes).toBe(2);
+  });
+
+  test("directory cycles terminate without suppressing sibling aliases", async () => {
+    await symlink(external, join(vault, "Other"), "dir");
+    await symlink(vault, join(external, "back"), "dir");
+    await symlink(external, join(external, "self"), "dir");
+    await mkdir(join(external, "sub"));
+    await symlink(external, join(external, "sub/up"), "dir");
+    expect(await service.findPathForWikiLink("Plan")).toEqual(["Other/Plan.md", path]);
+    expect(await service.findPathForWikiLink("Shared/Plan")).toEqual([path]);
+    expect(await service.findPathForWikiLink("Alias")).toEqual(["Alias.md"]);
+    expect(await service.getVaultStats()).toMatchObject({ totalNotes: 3, totalFolders: 4 });
+    expect(await service.listAllTags()).toEqual([{ tag: "shared", count: 3 }]);
+  });
+});
+
 // ============================================================================
 // MOVE_NOTE BACKLINK REPORT (#274)
 // ============================================================================
 
 describe("moveNote backlink report (#274)", () => {
+  test.each([true, false])("repairs only live spans with source duplicate: %s", async duplicate => {
+    for (const dir of ['a', 'b', 'c']) await mkdir(join(testVaultPath, dir));
+    await writeFile(join(testVaultPath, 'a/Wisp.md'), '[[a/Wisp.md]]');
+    await writeFile(join(testVaultPath, 'b/Halo.md'), '');
+    if (duplicate) await writeFile(join(testVaultPath, 'b/Wisp.md'), '');
+    const ref = join(testVaultPath, 'Index.md');
+    const tail = '  \r\n> `[[a/Wisp]]` \\[[a/Wisp]]\r\n~~~\r\n[[a/Wisp]]\r\n~~~';
+    await writeFile(ref, '\ufeffIntro\r\n> | ![[a/Wisp#Sky\\|glow]] | [[Wisp|fog]]' + tail);
+    const result = await fileSystem.moveNote({ oldPath: 'a/Wisp.md', newPath: 'c/Halo.md', updateLinks: true });
+    expect(result.linksUpdated).toEqual(['Index.md', 'c/Halo.md']);
+    expect(await readFile(ref, 'utf8')).toBe(`\ufeffIntro\r\n> | ![[c/Halo#Sky\\|glow]] | [[${duplicate ? 'Wisp' : 'c/Halo'}|fog]]` + tail);
+    expect(await readFile(join(testVaultPath, 'c/Halo.md'), 'utf8')).toBe('[[c/Halo.md]]');
+  });
+
+  test.each(['sub/Old.md', 'sub/ New.md', 'sub/New .md'])('reports no edits for %s', async newPath => {
+    await mkdir(join(testVaultPath, 'sub'));
+    await writeFile(join(testVaultPath, 'Old.md'), '');
+    await writeFile(join(testVaultPath, 'Index.md'), '[[Old]]');
+    const result = await fileSystem.moveNote({oldPath: 'Old.md', newPath, updateLinks: true});
+    expect(result).toMatchObject({success: true, linksUpdated: []});
+    expect(await readFile(join(testVaultPath, 'Index.md'), 'utf8')).toBe('[[Old]]');
+  });
+
+  test('leaves ambiguous root destinations for manual repair', async () => {
+    await mkdir(join(testVaultPath, 'other'));
+    await writeFile(join(testVaultPath, 'other/New.md'), '');
+    await writeFile(join(testVaultPath, 'Old.md'), '');
+    await writeFile(join(testVaultPath, 'Index.md'), '[[Old]]');
+    const result = await fileSystem.moveNote({oldPath: 'Old.md', newPath: 'New.md', updateLinks: true});
+    expect(result).toMatchObject({success: true, linkedFrom: ['Index.md'], linksUpdated: []});
+    expect(await readFile(join(testVaultPath, 'Index.md'), 'utf8')).toBe('[[Old]]');
+  });
   test("reports sorted deduplicated Markdown referrers across all link forms without modifying any referrer", async () => {
     await mkdir(join(testVaultPath, "notes"), { recursive: true });
     await mkdir(join(testVaultPath, "deep/nested"), { recursive: true });

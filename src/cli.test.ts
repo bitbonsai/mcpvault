@@ -6,6 +6,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/path/to/vault"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: false,
+      followSymlinks: false,
       disabledTools: [],
       excludePaths: [],
     });
@@ -15,12 +16,14 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/path/to/vault", "--read-only"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: true,
+      followSymlinks: false,
       disabledTools: [],
       excludePaths: [],
     });
     expect(parseCliArgs(["--read-only", "/path/to/vault"])).toEqual({
       vaultPathArg: "/path/to/vault",
       readOnly: true,
+      followSymlinks: false,
       disabledTools: [],
       excludePaths: [],
     });
@@ -37,6 +40,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["/Users/me/My", "Vault", "--read-only", "true"])).toEqual({
       vaultPathArg: "/Users/me/My Vault",
       readOnly: true,
+      followSymlinks: false,
       disabledTools: [],
       excludePaths: [],
     });
@@ -52,6 +56,7 @@ describe("parseCliArgs", () => {
     ])).toEqual({
       vaultPathArg: "/Users/me/My Vault",
       readOnly: false,
+      followSymlinks: false,
       disabledTools: [],
       excludePaths: ["Archive", "Snapshots/Old"],
     });
@@ -64,6 +69,7 @@ describe("parseCliArgs", () => {
     ])).toEqual({
       vaultPathArg: "/My Vault",
       readOnly: true,
+      followSymlinks: false,
       disabledTools: ["delete_note", "move_note", "move_file"],
       excludePaths: [],
     });
@@ -97,4 +103,14 @@ describe("parseCliArgs", () => {
       "--read-only must be true or false",
     );
   });
+});
+
+test("follow-symlinks accepts boolean forms alongside other options", () => {
+  expect(parseCliArgs(["My", "--follow-symlinks", "Vault", "--read-only", "--disable-tools", "read_note", "--exclude", "Old"]))
+    .toEqual({ vaultPathArg: "My Vault", followSymlinks: true, readOnly: true, disabledTools: ["read_note"], excludePaths: ["Old"] });
+  for (const value of [true, false]) {
+    expect(parseCliArgs(["--follow-symlinks", String(value)]).followSymlinks).toBe(value);
+    expect(parseCliArgs([`--follow-symlinks=${value}`]).followSymlinks).toBe(value);
+  }
+  expect(() => parseCliArgs(["--follow-symlinks=yes"])).toThrow("--follow-symlinks must be true or false");
 });

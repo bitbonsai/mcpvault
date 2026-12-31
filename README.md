@@ -108,7 +108,7 @@ An MCP client starts MCPVault as a local stdio process and passes the vault path
 ## Features
 
 - AST-aware frontmatter updates preserve formatting for unchanged YAML fields.
-- Path checks block traversal, symlink escapes, dotfiles, `.obsidian`, `.git`, and `node_modules`.
+- Path checks block traversal, external symlinks by default, dotfiles, `.obsidian`, `.git`, and `node_modules`.
 - Eighteen MCP tools cover note and file operations:
   - File operations: `read_note`, `write_note`, `patch_note`, `delete_note`, `move_note`, `move_file`
   - Partial reads: `get_note_outline`, `read_note_lines`
@@ -257,6 +257,12 @@ Add `--read-only` after the vault path to expose only read tools. Mutating tools
 ```
 
 The CLI also accepts `--read-only true` and `--read-only=true` for configuration systems that require explicit values. Omit the option, or set it to `false`, to keep normal read/write access.
+
+**Following symlinks:**
+
+Add `--follow-symlinks` to include linked files and directories in vault scans and allow access to external notes through their vault paths. For example, if `Shared` links to an external folder, use `Shared/Plan.md` to read its `Plan.md`. External targets remain read-only.
+
+The default is `false`. The CLI also accepts `--follow-symlinks true` and `--follow-symlinks=true`. In code, use `createServer(vaultPath, { followSymlinks: true })`.
 
 **Disable individual tools**
 
@@ -809,7 +815,9 @@ Move or rename a note in the vault (`.md`, `.markdown`, `.txt`, `.base`, `.canva
 }
 ```
 
-`move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
+Set `"updateLinks": true` to repair unambiguous wikilinks after the move. `linksUpdated` lists changed notes, `linkedFrom` lists notes still needing repair, and `linkUpdateFailures` lists failed edits. If the move succeeded, repair those notes separately rather than retrying the move. An incomplete scan prevents all rewrites. External notes are never modified.
+
+By default, `move_note` reports wikilinks without rewriting them. In this example, `[[drafts/article]]` needs repair, but `[[article]]` still works. `linkedFrom` lists each affected Markdown file once. `ambiguousLinksSkipped` lists files with bare links that could refer to another note of the same name.
 
 The scan skips excluded subtrees and symlinks. `backlinkScanIncomplete: true` means the move succeeded but the scan could not check every eligible file. Results may be partial.
 
@@ -1005,9 +1013,9 @@ MCPVault applies these checks before file operations:
 
 ### Path Security
 
-- **Path Traversal Protection:** All file paths are validated to prevent access outside the vault
+- **Path Traversal Protection:** Direct traversal and absolute paths outside the vault are blocked
 - **Relative Path Enforcement:** Paths are normalized and restricted to the vault directory
-- **Symbolic Link Safety:** Resolved paths are checked against vault boundaries
+- **Symbolic Link Safety:** External targets are blocked by default. `--follow-symlinks` allows access through vault links while retaining restricted-path and note-extension checks
 
 ### File Filtering
 

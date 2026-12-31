@@ -13,6 +13,7 @@ export interface CreateServerOptions {
   frontmatterHandler?: FrontmatterHandler;
   /** Expose read tools only and reject direct calls to mutating tools. */
   readOnly?: boolean;
+  followSymlinks?: boolean;
   /** Tool names to hide and reject in addition to read-only restrictions. */
   disabledTools?: string[];
   /** Vault-relative subtrees hidden from search and directory listings. */
@@ -145,12 +146,13 @@ const TOOLS: Tool[] = [
   },
   {
     name: "move_note",
-    description: "Move or rename a note in the vault. Reports vault-relative Markdown referrers needing repair in linkedFrom (and ambiguousLinksSkipped for ambiguous bare names) without rewriting other notes.",
+    description: "Move or rename a note in the vault. Reports vault-relative Markdown referrers needing repair in linkedFrom (and ambiguousLinksSkipped for ambiguous bare names) by default. Set updateLinks to repair unambiguous links.",
     inputSchema: {
       type: "object",
       properties: {
         oldPath: { type: "string", description: "Current path of the note" },
         newPath: { type: "string", description: "New path for the note" },
+        updateLinks: { type: "boolean", description: "Rewrite unambiguous wikilinks in vault notes after moving", default: false },
         overwrite: { type: "boolean", description: "Allow overwriting existing file (default: false)", default: false }
       },
       required: ["oldPath", "newPath"]
@@ -322,6 +324,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
     pathFilter = new PathFilter(),
     frontmatterHandler = new FrontmatterHandler(),
     readOnly = false,
+    followSymlinks = false,
     disabledTools = [],
     excludePaths = [],
   } = options;
@@ -336,8 +339,8 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
 
   const defaultExcludePaths = mergeExcludePaths([], excludePaths);
   const resolvedVaultPath = resolve(vaultPath);
-  const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler);
-  const searchService = new SearchService(resolvedVaultPath, pathFilter);
+  const fileSystem = new FileSystemService(resolvedVaultPath, pathFilter, frontmatterHandler, { followSymlinks });
+  const searchService = new SearchService(resolvedVaultPath, pathFilter, { followSymlinks });
 
   const server = new Server({ name, version }, {
     capabilities: { tools: {} },
@@ -454,6 +457,7 @@ export function createServer(vaultPath: string, options: CreateServerOptions = {
         case "move_note": {
           const overwrite = optionalBoolean(trimmedArgs.overwrite, "overwrite");
           const result = await fileSystem.moveNote({
+            updateLinks: optionalBoolean(trimmedArgs.updateLinks, "updateLinks") ?? false,
             oldPath: trimmedArgs.oldPath,
             newPath: trimmedArgs.newPath,
             ...(overwrite !== undefined && { overwrite })

@@ -8,25 +8,30 @@ export function parseCliArgs(args) {
     const excludePaths = [];
     const disabledTools = new Set();
     let readOnly = false;
+    let followSymlinks = false;
     for (let index = 0; index < args.length; index += 1) {
         const arg = args[index];
-        if (arg === "--read-only") {
-            const next = args[index + 1]?.toLowerCase();
-            if (next === "true" || next === "false") {
-                readOnly = next === "true";
-                index += 1;
+        const flag = arg.split("=", 1)[0];
+        if (flag === "--read-only" || flag === "--follow-symlinks") {
+            let enabled = true;
+            if (arg !== flag) {
+                const value = arg.slice(flag.length + 1).toLowerCase();
+                if (value !== "true" && value !== "false") {
+                    throw new Error(`${flag} must be true or false`);
+                }
+                enabled = value === "true";
             }
             else {
-                readOnly = true;
+                const next = args[index + 1]?.toLowerCase();
+                if (next === "true" || next === "false") {
+                    enabled = next === "true";
+                    index += 1;
+                }
             }
-            continue;
-        }
-        if (arg.startsWith("--read-only=")) {
-            const value = arg.slice("--read-only=".length).toLowerCase();
-            if (value !== "true" && value !== "false") {
-                throw new Error("--read-only must be true or false");
-            }
-            readOnly = value === "true";
+            if (flag === "--read-only")
+                readOnly = enabled;
+            else
+                followSymlinks = enabled;
             continue;
         }
         if (arg === "--disable-tools" || arg.startsWith("--disable-tools=")) {
@@ -65,6 +70,7 @@ export function parseCliArgs(args) {
     return {
         vaultPathArg: pathArgs.join(" ").trim(),
         readOnly,
+        followSymlinks,
         disabledTools: [...disabledTools],
         excludePaths,
     };

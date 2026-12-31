@@ -1,6 +1,6 @@
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createServer, validateDisabledTools } from "./createServer.js";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -634,6 +634,49 @@ test("rejects absolute paths outside the vault and reports vault-relative path f
   }
 });
 
+test("linked notes respect server opt-in and read-only mode across MCP tools", async () => {
+  const external = await mkdtemp(join(tmpdir(), "mcpvault-linked-"));
+  try {
+    await writeFile(join(external, "Plan.md"), "needle #shared");
+    await symlink(external, join(testVaultPath, "Shared"), "dir");
+    const path = "Shared/Plan.md";
+    for (const options of [{}, { followSymlinks: true, readOnly: true }, { followSymlinks: true }]) {
+      const { client, server } = await connectClient(options);
+      try {
+        const read = await client.callTool({ name: "read_note", arguments: { path } });
+        if (!options.followSymlinks) {
+          expect(read.isError).toBe(true);
+          continue;
+        }
+        expect(read.isError).toBeFalsy();
+        expect(JSON.stringify(read.content)).toContain("needle");
+        const patch = await client.callTool({ name: "patch_note", arguments: { path, oldString: "needle", newString: "updated" } });
+        if (options.readOnly) {
+          expect(patch.isError).toBe(true);
+          continue;
+        }
+        expect(patch.isError).toBe(true);
+        const json = async (name: string, args = {}) => {
+          const result = await client.callTool({ name, arguments: args });
+          expect(result.isError).toBeFalsy();
+          return JSON.parse((result.content as any)[0].text);
+        };
+        expect((await json("list_directory")).dirs).toEqual(["Shared"]);
+        expect(await json("search_notes", { query: "needle" })).toMatchObject([{ p: path }]);
+        expect((await json("get_vault_stats")).notes).toBe(1);
+        expect(await json("list_all_tags")).toEqual([{ tag: "shared", count: 1 }]);
+        const wiki = await client.callTool({ name: "wiki_link", arguments: { document: "Plan" } });
+        expect(wiki.structuredContent).toMatchObject({ path });
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  } finally {
+    await rm(external, { recursive: true, force: true });
+  }
+});
+
 test("move_note reports backlinks and ambiguous bare names via MCP without rewriting notes (#274)", async () => {
   await mkdir(join(testVaultPath, "notes"), { recursive: true });
   await mkdir(join(testVaultPath, "Archive"), { recursive: true });
@@ -647,7 +690,7 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
   try {
     const { tools } = await client.listTools();
     const moveTool = tools.find((t) => t.name === "move_note");
-    expect(moveTool?.inputSchema.properties).not.toHaveProperty("updateLinks");
+    expect(moveTool?.inputSchema.properties).toHaveProperty("updateLinks.default", false);
 
     const moveRes = await client.callTool({
       name: "move_note",
@@ -668,6 +711,13 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
     expect(await readFile(join(testVaultPath, "ref-a.md"), "utf8")).toBe("See ![[notes/Target#Sec]]\n");
     expect(await readFile(join(testVaultPath, "ref-b.md"), "utf8")).toBe("| [[Target\\|alias]] | and `[[Target]]`\n");
 
+    await writeFile(join(testVaultPath, "live.md"), "[[Renamed#A|B]]");
+    const repair = await client.callTool({ name: "move_note", arguments: {
+      oldPath: "notes/Renamed.md", newPath: "notes/Fixed.md", updateLinks: true,
+    }});
+    expect(JSON.parse((repair.content as any)[0].text).linksUpdated).toEqual(["live.md"]);
+    expect(await readFile(join(testVaultPath, "live.md"), "utf8")).toBe("[[Fixed#A|B]]");
+
     // Root duplicate ambiguity via MCP.
     await writeFile(join(testVaultPath, "Dup.md"), "# Root dup\n");
     await writeFile(join(testVaultPath, "notes/Dup.md"), "# Nested dup\n");
@@ -687,9 +737,9 @@ test("move_note reports backlinks and ambiguous bare names via MCP without rewri
     const moveFileRes = await client.callTool({
       name: "move_file",
       arguments: {
-        oldPath: "notes/Renamed.md",
+        oldPath: "notes/Fixed.md",
         newPath: "notes/Final.md",
-        confirmOldPath: "notes/Renamed.md",
+        confirmOldPath: "notes/Fixed.md",
         confirmNewPath: "notes/Final.md",
       },
     });

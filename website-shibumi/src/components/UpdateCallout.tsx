@@ -613,7 +613,7 @@ export function UpdateCallout() {
         <div class="callout-body">
           <div class="updates-heading">
             <h3>
-              Recent updates <span class="version-pill">v0.20.0</span>
+              Recent updates <span class="version-pill">v0.21.0</span>
             </h3>
             <button
               type="button"
@@ -639,6 +639,12 @@ export function UpdateCallout() {
           </div>
 
           <p class="latest-update">
+            <span class="entry-version">v0.21.0 (December 2026):</span> Set <code>updateLinks: true</code> on <code>move_note</code> to repair unambiguous wikilinks. By default, moves only report affected notes. Use <code>--follow-symlinks</code> to read linked external notes without granting write access. Search ranks title matches higher. Frontmatter updates keep long values on one line, and comma-separated tags count separately. Search and outlines recognize notes that start with a UTF-8 byte order mark.
+          </p>
+
+          <div id="older-updates" class="older-updates is-collapsed" data-updates-panel x-bind:class="{ 'is-expanded': expanded, 'is-collapsed': !expanded }">
+            <ul>
+              <li>
             <span class="entry-version">v0.20.0 (December 2026):</span> Added{" "}
             <code>--disable-tools</code> to hide and block individual MCP tools (
             <a href="https://github.com/bitbonsai/mcpvault/issues/319" target="_blank" rel="noopener noreferrer">#319</a>
@@ -653,10 +659,7 @@ export function UpdateCallout() {
             , thanks{" "}
             <a href="https://github.com/SomSamantray" target="_blank" rel="noopener noreferrer">@SomSamantray</a>
             ).
-          </p>
-
-          <div id="older-updates" class="older-updates is-collapsed" data-updates-panel x-bind:class="{ 'is-expanded': expanded, 'is-collapsed': !expanded }">
-            <ul>
+              </li>
               {OLDER_UPDATES.map((update) => (
                 <li>
                   <span class="entry-version">

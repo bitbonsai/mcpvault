@@ -17,5 +17,6 @@ export declare function buildMoveTargetSpec(oldRelPath: string, newRelPath: stri
  * escaped literals (`\[[...]]`, `\![[...]]`).
  */
 export declare function extractWikiLinkTargets(content: string): string[];
+export declare function rewriteLinks(content: string, spec: MoveTargetSpec, destination: string, duplicateOld: boolean, duplicateNew: boolean): string;
 export declare function classifyNoteLinks(content: string, spec: MoveTargetSpec, hasDuplicateOldBasename: boolean): NoteLinkClassification;
 //# sourceMappingURL=backlinks.d.ts.map

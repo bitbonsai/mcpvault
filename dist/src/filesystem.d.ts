@@ -23,13 +23,18 @@ export declare function isInsideVault(vault: string, target: string, pathImpl?: 
  */
 export declare function classifyWriteError(error: unknown, path: string): Error;
 export declare function normalizeSubtree(path: string): string;
+export declare function isAllowedLinkTarget(vault: string, candidate: string, target: string, filter: PathFilter, requireNote: boolean): boolean;
+export interface FileSystemServiceOptions {
+    followSymlinks?: boolean;
+}
 export declare class FileSystemService {
     private vaultPath;
+    private readonly followSymlinks;
     private frontmatterHandler;
     private pathFilter;
     private writeChains;
     private lexicalVaultPath;
-    constructor(vaultPath: string, pathFilter?: PathFilter, frontmatterHandler?: FrontmatterHandler);
+    constructor(vaultPath: string, pathFilter?: PathFilter, frontmatterHandler?: FrontmatterHandler, options?: FileSystemServiceOptions);
     /**
      * Normalize an incoming path to be vault-relative. Strips the vault path
      * prefix when a caller passes an absolute path inside the vault
@@ -76,6 +81,7 @@ export declare class FileSystemService {
     findPathForWikiLink(wikiLinkName: string, excludePaths?: string[]): Promise<string[]>;
     getNoteOutline(path: string): Promise<NoteHeading[]>;
     readNoteLines(params: ReadNoteLinesParams): Promise<string>;
+    private scanNotes;
     getVaultStats(recentCount?: number, excludePaths?: string[]): Promise<VaultStats>;
     listAllTags(options?: {
         limit?: number | undefined;
