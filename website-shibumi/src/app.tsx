@@ -9,6 +9,7 @@ import type { MiddlewareHandler } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { join, normalize, resolve, sep } from "node:path";
 import { contentSecurityPolicy } from "./lib/csp";
+import { prefersMarkdown } from "./lib/content-negotiation";
 import { registerBenchmarksRoute } from "./routes/benchmarks";
 import { registerClientRoute } from "./routes/client";
 import { registerDemoRoute } from "./routes/demo";
@@ -165,6 +166,27 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // Bundled Alpine client script for the demo page's interactivity.
   registerClientRoute(app, clientDir);
+
+  app.get("/newsletter/new-year-2027/", async (c) => {
+    c.header("Vary", "Accept");
+    if (prefersMarkdown(c.req.header("accept"))) {
+      c.header("Content-Type", "text/markdown; charset=utf-8");
+      return c.body(await Bun.file(join(publicDir, "newsletter/new-year-2027.md")).text());
+    }
+    const template = await Bun.file(join(import.meta.dir, "emails/new-year-2027.html")).text();
+    const html = new HTMLRewriter()
+      .on("head", { element(el) {
+        el.append('<link rel="stylesheet" href="/styles/new-year-2027.css">', { html: true });
+      } })
+      .on("body", { element(el) {
+        el.prepend('<header><a href="/">← MCPVault</a><time datetime="2027-01">January 2027</time></header>', { html: true });
+      } })
+      .on("[data-email-only]", { element(el) { el.remove(); } })
+      .transform(template)
+      .replace("cid:new-year-2027", "new-year-2027.jpg")
+      .replace("cid:netscape-bloodscape", "netscape-bloodscape.png");
+    return c.html(html);
+  });
 
   // GET /api/unsubscribe (Phase 4, ported ahead of schedule): preserves
   // current production behavior exactly. Signed tokens are a documented

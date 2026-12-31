@@ -33,6 +33,87 @@
 /* Hero                                                                   */
 /* ---------------------------------------------------------------------- */
 
+[data-component="new-year"] {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: .28rem;
+  width: min(56rem, 100% - 2rem);
+  margin: 1.25rem auto 0;
+  padding: 1rem;
+  border: 1px solid #9065ea70;
+  border-radius: .75rem;
+  background: radial-gradient(ellipse at 50% 140%, #3b24594d, transparent 56%),
+    linear-gradient(90deg, #291456, #0f0b1c 32% 68%, #331843);
+  box-shadow: inset 0 1px 0 #e4d7ff12;
+  transition: box-shadow .25s ease, border-color .25s ease;
+  min-height: 5.5rem;
+  text-shadow: 0 1px 5px #090315;
+  color: #fff;
+  text-decoration: none;
+  font-size: .9375rem;
+}
+
+[data-component="new-year"]::before,
+[data-component="new-year"]::after {
+  content: "";
+  position: absolute;
+  width: 70%;
+  aspect-ratio: 1;
+  left: -26%;
+  top: 50%;
+  translate: 0 -50%;
+  background: url('/newsletter/new-year-2027/stars.png') center / 230px repeat;
+  mask-image: radial-gradient(circle closest-side, #000 25%, transparent 100%);
+  pointer-events: none;
+}
+[data-component="new-year"]::after { left: 56%; rotate: 73deg; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-component="new-year"]::before { animation: star-drift 190s linear infinite; }
+  [data-component="new-year"]::after { animation: star-drift 240s linear infinite reverse; }
+}
+@keyframes star-drift { to { transform: rotate(1turn); } }
+
+[data-component="new-year"] canvas {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, black 15%, transparent 35% 65%, black 85%);
+}
+[data-component="new-year"] :is(strong, span) { position: relative; z-index: 2; }
+[data-component="new-year"] strong {
+  font-size: clamp(1.125rem, 2.4vw, 1.375rem);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+[data-component="new-year"] span {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  font-weight: 500;
+  color: #d7c3ff;
+}
+[data-component="new-year"] .icon { width: 1rem; height: 1rem; }
+@media (max-width: 640px) {
+  [data-component="new-year"] canvas {
+    mask-image: linear-gradient(90deg, black, #0003 20% 80%, black);
+  }
+}
+
+[data-component="new-year"]:is(:hover, :focus-visible) {
+  border-color: #b49aff;
+  box-shadow: inset 0 1px 0 #e4d7ff12, 0 0 20px rgba(139, 92, 246, 0.6);
+}
+[data-component="new-year"]:is(:hover, :focus-visible) span { color: #fff; }
+
 [data-component="hero"] {
   position: relative;
   min-height: 100vh;

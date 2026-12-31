@@ -19,6 +19,20 @@ afterAll(async () => {
   await rm(publicDir, { recursive: true, force: true });
 });
 
+test("New Year newsletter serves public images and no email-only links", async () => {
+  const app = createApp();
+  const path = "/newsletter/new-year-2027/";
+  const html = await (await app.request(path)).text();
+  expect(html).toContain("Now you can ask");
+  expect(html).not.toMatch(/cid:|unsubscribeUrl|View in browser/);
+  for (const asset of ["new-year-2027.jpg", "netscape-bloodscape.png"]) {
+    expect(html).toContain(`src="${asset}"`);
+    expect((await app.request(path + asset)).status).toBe(200);
+  }
+  const md = await app.request(path, { headers: { Accept: "text/markdown" } });
+  expect(await md.text()).toStartWith("# Happy New Year");
+});
+
 describe("GET /healthz", () => {
   test("returns 200 with ok status and no-store", async () => {
     const res = await app.request("/healthz");

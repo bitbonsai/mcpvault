@@ -605,7 +605,7 @@ const OLDER_UPDATES: Update[] = [
 
 export function UpdateCallout() {
   return (
-    <section data-component="update-callout" x-data="updatesCallout">
+    <section id="recent-updates" data-component="update-callout" x-data="updatesCallout">
       <div class="callout-inner">
         <div class="callout-icon">
           <RocketIcon className="icon" />

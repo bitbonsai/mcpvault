@@ -13,6 +13,7 @@
  */
 import { Footer } from "../components/Footer";
 import { Hero } from "../components/Hero";
+import { ArrowRightIcon } from "../components/icons";
 import { Nav } from "../components/Nav";
 import { NewsletterSignup } from "../components/NewsletterSignup";
 import { SecurityCallout } from "../components/SecurityCallout";
@@ -23,14 +24,22 @@ export interface HomePageProps {
   currentPath: string;
   version: string;
   turnstileSiteKey?: string;
+  newsletter?: string;
 }
 
-export function HomePage({ currentPath, version, turnstileSiteKey }: HomePageProps) {
+export function HomePage({ currentPath, version, turnstileSiteKey, newsletter }: HomePageProps) {
   return (
     <Layout page="home" pageStylesheet="/styles/home.css" clientScript="/client/alpine.js" version={version}>
       <Nav currentPath={currentPath} version={version} />
 
       <main id="main-content">
+        {newsletter && (
+          <a data-component="new-year" href={newsletter}>
+            <canvas aria-hidden="true" />
+            <strong>Happy New Year!</strong>
+            <span>Read our note to the community <ArrowRightIcon className="icon" /></span>
+          </a>
+        )}
         <Hero version={version} />
         <UpdateCallout />
         <SecurityCallout />

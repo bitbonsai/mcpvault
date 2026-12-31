@@ -32,6 +32,7 @@ import { nav } from "./nav";
 import { newsletterSignup } from "./newsletter";
 import { terminal } from "./terminal";
 import { updatesCallout } from "./updates-callout";
+import "./fireworks";
 
 Alpine.data("interactiveDemo", interactiveDemo);
 Alpine.data("nav", nav);
