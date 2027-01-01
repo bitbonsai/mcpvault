@@ -176,7 +176,7 @@ export function createApp(options: AppOptions = {}): Hono {
     const template = await Bun.file(join(import.meta.dir, "emails/new-year-2027.html")).text();
     const html = new HTMLRewriter()
       .on("head", { element(el) {
-        el.append('<link rel="stylesheet" href="/styles/new-year-2027.css">', { html: true });
+        el.append('<link rel="stylesheet" href="/styles/new-year-2027.css?v=2">', { html: true });
       } })
       .on("body", { element(el) {
         el.prepend('<header><a href="/">← MCPVault</a><time datetime="2027-01">January 2027</time></header>', { html: true });
