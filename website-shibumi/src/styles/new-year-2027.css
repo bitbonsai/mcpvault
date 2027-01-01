@@ -53,6 +53,19 @@ body > table > tbody > tr > td > table { max-width: none !important; }
 }
 .pad p[align="center"] { text-wrap: balance; }
 .num { font-family: inherit !important; font-weight: 650 !important; }
+/* Dates below the Navigator and Bloodscape icons, web edition only. */
+tr:has(img[alt="Netscape Navigator → Bloodscape"]) + tr td::before {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1v10M3 4h6' stroke='white' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+tr:has(img[alt="Netscape Navigator → Bloodscape"]) + tr td:last-child::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='white' stroke-width='1.5' stroke-linejoin='round' d='M6 1 7.5 4.3 11 4.7 8.4 7.2 9.1 10.7 6 9 2.9 10.7 3.6 7.2 1 4.7 4.5 4.3Z'/%3E%3C/svg%3E");
+}
 td[bgcolor] a { transition: filter .2s; }
 td[bgcolor] a:hover { filter: brightness(1.25); }
 @media (max-width: 520px) {
