@@ -1,5 +1,5 @@
 import matter from 'gray-matter';
-import { parse, stringify, parseDocument } from 'yaml';
+import { parse, stringify, parseDocument, visit } from 'yaml';
 // Use the 'yaml' package as gray-matter's engine instead of js-yaml.
 // js-yaml@3.x (pinned by gray-matter@4) has known quadratic-DoS via
 // crafted YAML merge-key aliases (CVE-2023-44270). The 'yaml' package
@@ -35,6 +35,29 @@ function toLf(text) {
 /** Re-apply CRLF to LF-only text. */
 function applyEol(text, eol) {
     return eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text;
+}
+/**
+ * Parse YAML into an editable document that prints unchanged numbers as they were written.
+ * By default yaml prints them from the JS number, which drops leading zeros and rounds long IDs.
+ */
+function parseEditableDocument(text) {
+    const originalNumbers = new Map();
+    const keepSource = (tag) => ({
+        ...tag,
+        stringify: (item, ...rest) => item.source !== undefined && Object.is(originalNumbers.get(item), item.value)
+            ? item.source
+            : tag.stringify(item, ...rest),
+    });
+    const doc = parseDocument(text, {
+        customTags: tags => tags.map(tag => typeof tag === 'object' && /:(int|float)$/.test(tag.tag) ? keepSource(tag) : tag),
+    });
+    visit(doc, {
+        Scalar: (_key, node) => {
+            if (typeof node.value === 'number')
+                originalNumbers.set(node, node.value);
+        },
+    });
+    return doc;
 }
 /**
  * Parse a frontmatter value that may be a JSON string (LLM clients sometimes
@@ -170,7 +193,7 @@ export class FrontmatterHandler {
             if (!updates || Object.keys(updates).length === 0) {
                 return `---${rawMatter}\n---${eol}${content}`;
             }
-            const doc = parseDocument(toLf(rawMatter).trimStart());
+            const doc = parseEditableDocument(toLf(rawMatter).trimStart());
             for (const [key, value] of Object.entries(updates)) {
                 if (value === undefined) {
                     doc.delete(key);
