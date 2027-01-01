@@ -1,5 +1,6 @@
 import matter from 'gray-matter';
-import { parse, stringify, parseDocument } from 'yaml';
+import { parse, stringify, parseDocument, visit } from 'yaml';
+import type { Scalar, ScalarTag } from 'yaml';
 import type { ParsedNote, FrontmatterValidationResult } from './types.js';
 
 // Use the 'yaml' package as gray-matter's engine instead of js-yaml.
@@ -41,6 +42,30 @@ function toLf(text: string): string {
 /** Re-apply CRLF to LF-only text. */
 function applyEol(text: string, eol: '\r\n' | '\n'): string {
   return eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text;
+}
+
+/**
+ * Parse YAML into an editable document that prints unchanged numbers as they were written.
+ * By default yaml prints them from the JS number, which drops leading zeros and rounds long IDs.
+ */
+function parseEditableDocument(text: string) {
+  const originalNumbers = new Map<Scalar, number>();
+  const keepSource = (tag: ScalarTag): ScalarTag => ({
+    ...tag,
+    stringify: (item, ...rest) => item.source !== undefined && Object.is(originalNumbers.get(item), item.value)
+      ? item.source
+      : tag.stringify!(item, ...rest),
+  });
+  const doc = parseDocument(text, {
+    customTags: tags => tags.map(tag =>
+      typeof tag === 'object' && /:(int|float)$/.test(tag.tag) ? keepSource(tag as ScalarTag) : tag),
+  });
+  visit(doc, {
+    Scalar: (_key, node) => {
+      if (typeof node.value === 'number') originalNumbers.set(node, node.value);
+    },
+  });
+  return doc;
 }
 
 /**
@@ -194,7 +219,7 @@ export class FrontmatterHandler {
       if (!updates || Object.keys(updates).length === 0) {
         return `---${rawMatter}\n---${eol}${content}`;
       }
-      const doc = parseDocument(toLf(rawMatter).trimStart());
+      const doc = parseEditableDocument(toLf(rawMatter).trimStart());
       for (const [key, value] of Object.entries(updates)) {
         if (value === undefined) {
           doc.delete(key);

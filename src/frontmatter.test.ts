@@ -373,3 +373,34 @@ describe("values longer than 80 characters stay on one line", () => {
     expect(handler.stringify({ description }, "Body\n")).toBe(`---\ndescription: ${description}\n---\nBody\n`);
   });
 });
+
+describe("untouched numbers keep their spelling", () => {
+  const numbers = [
+    "phone: 0541234567",
+    "zip: 02134 # Boston",
+    "discord: 1234567890123456789",
+    "order: 20261231000000000017",
+    "ratio: 0.1000000000000000055",
+    "version: 1.10",
+    "offset: +5",
+    "hex: 0x1F",
+    "exp: 1E3",
+    "limit: .INF",
+    "codes: [007, 1E3]",
+    "nested:",
+    "  - 00042",
+    "007: numeric key",
+  ].join("\n");
+
+  test.each(["\n", "\r\n"])("updateFrontmatter leaves them byte-identical (%j)", (eol) => {
+    const note = `---\n${numbers}\n---\nBody\n`.replace(/\n/g, eol);
+    const expected = `---\n${numbers}\nstatus: x\n---\nBody\n`.replace(/\n/g, eol);
+    expect(handler.updateFrontmatter(note, { status: "x" })).toBe(expected);
+  });
+
+  test("changed and new numbers are written with their new value", () => {
+    const note = "---\nzip: 02134\nratio: 0.1000000000000000055\ntitle: ... draft\nkeep: 007\n---\nBody\n";
+    const out = handler.updateFrontmatter(note, { zip: 90210, ratio: 0.5, title: 7, count: 3 });
+    expect(out).toBe("---\nzip: 90210\nratio: 0.5\ntitle: 7\nkeep: 007\ncount: 3\n---\nBody\n");
+  });
+});
